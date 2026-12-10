@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: esp8266-led-studio
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start

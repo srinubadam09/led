@@ -2,11 +2,9 @@ import mqtt from 'mqtt';
 import { MQTT_TOPICS } from '../constants/mqttConfig';
 
 /**
- * Throttled dispatcher that guarantees immediate leading feedback,
- * rate-limited intermediate updates, and a guaranteed trailing update
- * with the final value when dragging ends.
+ * Keeps smooth local UI updates while coalescing network publishes.
  */
-export function createSmoothDispatcher(delayMs = 75) {
+export function createSmoothDispatcher(delayMs = 90) {
   let lastSentAt = 0;
   let timer = null;
   let pendingFn = null;
@@ -39,18 +37,6 @@ export function createSmoothDispatcher(delayMs = 75) {
         }, remaining);
       }
     },
-    flush() {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (pendingFn) {
-        const run = pendingFn;
-        pendingFn = null;
-        lastSentAt = Date.now();
-        run();
-      }
-    },
     cancel() {
       if (timer) {
         clearTimeout(timer);
@@ -70,6 +56,10 @@ export class LedTransport {
     this.onStatus = onStatus;
     this.onLog = onLog;
     this.onConnectionChange = onConnectionChange;
+
+    // Latest-wins non-stacking bridge queue per topic
+    this.pendingByTopic = new Map();
+    this.inFlightByTopic = new Set();
   }
 
   connectBridge({ tcpHost, tcpPort, username, password }) {
@@ -77,7 +67,7 @@ export class LedTransport {
     this.mode = 'bridge';
     this.onConnectionChange({
       state: 'connecting',
-      label: `Connecting via Bridge to mqtt://${tcpHost}:${tcpPort}...`,
+      label: `Connecting to mqtt://${tcpHost}:${tcpPort}...`,
       mqttConnected: false,
     });
 
@@ -126,12 +116,11 @@ export class LedTransport {
       if (this.eventSource !== es) return;
       this.onConnectionChange({
         state: 'error',
-        label: 'Local MQTT Bridge offline (run npm run bridge)',
+        label: 'Reconnecting to server...',
         mqttConnected: false,
       });
     };
 
-    // Push config to bridge if user customized host/port/auth
     fetch('/api/connect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -175,23 +164,7 @@ export class LedTransport {
           label: `MQTT Connected (${brokerUrl})`,
           mqttConnected: true,
         });
-        this.onLog({
-          direction: 'sys',
-          topic: 'MQTT',
-          payload: `Connected as ${clientId}`,
-          retain: false,
-        });
-
-        client.subscribe(MQTT_TOPICS.status, { qos: 0 }, (err) => {
-          if (!err) {
-            this.onLog({
-              direction: 'sys',
-              topic: MQTT_TOPICS.status,
-              payload: 'Subscribed (awaiting retained status)',
-              retain: true,
-            });
-          }
-        });
+        client.subscribe(MQTT_TOPICS.status, { qos: 0 });
       });
 
       client.on('message', (topic, payloadBuffer, packet) => {
@@ -205,21 +178,11 @@ export class LedTransport {
         });
         if (topic === MQTT_TOPICS.status) {
           try {
-            const parsed = JSON.parse(text);
-            this.onStatus(parsed);
+            this.onStatus(JSON.parse(text));
           } catch {
-            // Ignore malformed status payload
+            // Ignore malformed JSON
           }
         }
-      });
-
-      client.on('reconnect', () => {
-        if (this.client !== client) return;
-        this.onConnectionChange({
-          state: 'connecting',
-          label: 'Reconnecting to MQTT broker...',
-          mqttConnected: false,
-        });
       });
 
       client.on('error', (err) => {
@@ -248,62 +211,10 @@ export class LedTransport {
     }
   }
 
-  connectHttp({ httpHost }) {
-    this.disconnect();
-    this.mode = 'http';
-    this.httpHost = httpHost.replace(/\/+$/, '');
-    this.onConnectionChange({
-      state: 'connecting',
-      label: `Polling ESP8266 at ${this.httpHost}...`,
-      mqttConnected: false,
-    });
-
-    const poll = async () => {
-      if (this.mode !== 'http') return;
-      try {
-        const res = await fetch(`${this.httpHost}/state`, {
-          signal: AbortSignal.timeout(2500),
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        this.onStatus(data);
-        this.onConnectionChange({
-          state: 'connected',
-          label: data.mqtt
-            ? `ESP8266 HTTP + Broker Online`
-            : `ESP8266 Direct HTTP Online`,
-          mqttConnected: Boolean(data.mqtt),
-        });
-      } catch (err) {
-        this.onConnectionChange({
-          state: 'error',
-          label: `ESP8266 Unreachable (${err.message})`,
-          mqttConnected: false,
-        });
-      }
-    };
-
-    poll();
-    this.httpPollTimer = setInterval(poll, 2500);
-  }
-
-  useDemo() {
-    this.disconnect();
-    this.mode = 'demo';
-    this.onConnectionChange({
-      state: 'demo',
-      label: 'Interactive Hardware Simulator (Local Preview)',
-      mqttConnected: false,
-    });
-    this.onLog({
-      direction: 'sys',
-      topic: 'SIMULATOR',
-      payload: '300-LED WS2812B Studio Preview Active (commands logged without retain)',
-      retain: false,
-    });
-  }
-
   disconnect() {
+    this.pendingByTopic.clear();
+    this.inFlightByTopic.clear();
+
     if (this.eventSource) {
       try {
         this.eventSource.close();
@@ -320,126 +231,84 @@ export class LedTransport {
       }
       this.client = null;
     }
-    if (this.httpPollTimer) {
-      clearInterval(this.httpPollTimer);
-      this.httpPollTimer = null;
-    }
   }
 
-  publishCommand(topic, payload, httpPath) {
-    const strPayload = String(payload);
+  async flushBridgeTopic(topic) {
+    if (this.mode !== 'bridge') return;
+    if (this.inFlightByTopic.has(topic)) return;
 
-    if (this.mode === 'bridge') {
-      fetch('/api/publish', {
+    const payload = this.pendingByTopic.get(topic);
+    if (payload === undefined) return;
+    this.pendingByTopic.delete(topic);
+    this.inFlightByTopic.add(topic);
+
+    try {
+      const res = await fetch('/api/publish', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic, payload: strPayload, retain: false }),
-      })
-        .then((res) => {
-          if (res.ok) {
-            this.onLog({
-              direction: 'out',
-              topic,
-              payload: strPayload,
-              retain: false,
-            });
-          } else {
-            this.onLog({
-              direction: 'warn',
-              topic,
-              payload: `${strPayload} (bridge/broker disconnected)`,
-              retain: false,
-            });
-          }
-        })
-        .catch(() => {
-          this.onLog({
-            direction: 'warn',
-            topic,
-            payload: `${strPayload} (bridge unreachable)`,
-            retain: false,
-          });
-        });
-      return;
-    }
-
-    if (this.mode === 'mqtt') {
-      if (this.client && this.client.connected) {
-        // Explicitly publish commands WITHOUT retained flag
-        this.client.publish(topic, strPayload, { qos: 0, retain: false });
+        body: JSON.stringify({ topic, payload, retain: false }),
+      });
+      if (res.ok) {
         this.onLog({
           direction: 'out',
           topic,
-          payload: strPayload,
-          retain: false,
-        });
-      } else {
-        this.onLog({
-          direction: 'warn',
-          topic,
-          payload: `${strPayload} (queued/dropped — MQTT disconnected)`,
+          payload,
           retain: false,
         });
       }
+    } catch {
+      // Ignore transient network errors during drag
+    } finally {
+      this.inFlightByTopic.delete(topic);
+      // If a newer value arrived while this request was in flight, flush only the latest one immediately
+      if (this.pendingByTopic.has(topic)) {
+        this.flushBridgeTopic(topic);
+      }
+    }
+  }
+
+  publishCommand(topic, payload) {
+    const strPayload = String(payload);
+
+    if (this.mode === 'bridge') {
+      this.pendingByTopic.set(topic, strPayload);
+      this.flushBridgeTopic(topic);
       return;
     }
 
-    if (this.mode === 'http') {
+    if (this.mode === 'mqtt' && this.client && this.client.connected) {
+      this.client.publish(topic, strPayload, { qos: 0, retain: false });
       this.onLog({
         direction: 'out',
-        topic: `HTTP GET ${httpPath}`,
+        topic,
         payload: strPayload,
         retain: false,
       });
-      fetch(`${this.httpHost}${httpPath}`).catch(() => {});
-      return;
     }
-
-    // Demo simulator mode logs the exact MQTT payload that would be sent
-    this.onLog({
-      direction: 'out',
-      topic,
-      payload: strPayload,
-      retain: false,
-    });
   }
 
   sendPower(isOn) {
-    this.publishCommand(
-      MQTT_TOPICS.power,
-      isOn ? 'ON' : 'OFF',
-      `/power?state=${isOn ? '1' : '0'}`
-    );
+    this.publishCommand(MQTT_TOPICS.power, isOn ? 'ON' : 'OFF');
   }
 
   sendColor(hex6) {
     const clean = hex6.replace(/^#/, '').toUpperCase();
-    this.publishCommand(MQTT_TOPICS.color, clean, `/color?value=${clean}`);
+    this.publishCommand(MQTT_TOPICS.color, clean);
   }
 
   sendBrightness(percent) {
-    const val = Math.round(percent);
-    this.publishCommand(
-      MQTT_TOPICS.brightness,
-      String(val),
-      `/brightness?value=${val}`
-    );
+    this.publishCommand(MQTT_TOPICS.brightness, String(Math.round(percent)));
   }
 
   sendEffect(effect) {
-    this.publishCommand(
-      MQTT_TOPICS.effect,
-      effect,
-      `/effect?value=${encodeURIComponent(effect)}`
-    );
+    this.publishCommand(MQTT_TOPICS.effect, effect);
   }
 
   sendSpeed(ms) {
-    const val = Math.round(ms);
-    this.publishCommand(MQTT_TOPICS.speed, String(val), `/speed?value=${val}`);
+    this.publishCommand(MQTT_TOPICS.speed, String(Math.round(ms)));
   }
 
   sendClear() {
-    this.publishCommand(MQTT_TOPICS.clear, '1', '/clear');
+    this.publishCommand(MQTT_TOPICS.clear, '1');
   }
 }

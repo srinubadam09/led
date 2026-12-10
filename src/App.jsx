@@ -7,6 +7,8 @@ import { DEFAULT_CONNECTION } from './constants/mqttConfig';
 import { createSmoothDispatcher, LedTransport } from './services/ledTransport';
 import { hexToRgb, hsvToRgb, rgbToHex, rgbToHsv } from './utils/colorMath';
 
+const STATUS_ECHO_GRACE_MS = 1600;
+
 export default function App() {
   const [power, setPower] = useState(true);
   const [hsv, setHsv] = useState({ h: 0, s: 100, v: 100 });
@@ -21,40 +23,52 @@ export default function App() {
     mqttConnected: false,
   });
 
-  const isInteractingRef = useRef(false);
+  const lastInteractionAtRef = useRef(0);
+  const isDraggingRef = useRef(false);
   const pendingEffectRef = useRef({ id: null, at: 0 });
   const transportRef = useRef(null);
 
-  const colorDispatcher = useMemo(() => createSmoothDispatcher(70), []);
-  const brightnessDispatcher = useMemo(() => createSmoothDispatcher(70), []);
-  const speedDispatcher = useMemo(() => createSmoothDispatcher(70), []);
+  const colorDispatcher = useMemo(() => createSmoothDispatcher(90), []);
+  const brightnessDispatcher = useMemo(() => createSmoothDispatcher(90), []);
+  const speedDispatcher = useMemo(() => createSmoothDispatcher(90), []);
 
   const rgb = useMemo(() => hsvToRgb(hsv.h, hsv.s, hsv.v), [hsv]);
   const hex = useMemo(() => rgbToHex(rgb.r, rgb.g, rgb.b), [rgb]);
 
+  const markInteraction = useCallback((dragging = false) => {
+    isDraggingRef.current = dragging;
+    lastInteractionAtRef.current = Date.now();
+  }, []);
+
   const applyRemoteStatus = useCallback((data) => {
-    if (isInteractingRef.current) return;
+    // Prevent delayed MQTT status echoes from fighting active user drags
+    const pending = pendingEffectRef.current;
+    const recentlySentEffect = pending.id && Date.now() - pending.at < 2500;
+
+    if (recentlySentEffect && typeof data.effect === 'string') {
+      if (data.effect !== pending.id) {
+        setFirmwareNotice(
+          `Hardware kept "${data.effect}" instead of "${pending.id}". Flash the updated firmware/esp8266_led_controller.ino to enable all 17 transitions.`
+        );
+        pendingEffectRef.current = { id: null, at: 0 };
+        setEffect(data.effect);
+      } else {
+        setFirmwareNotice('');
+        pendingEffectRef.current = { id: null, at: 0 };
+      }
+    }
+
+    if (
+      isDraggingRef.current ||
+      Date.now() - lastInteractionAtRef.current < STATUS_ECHO_GRACE_MS
+    ) {
+      return;
+    }
+
     if (typeof data.power === 'boolean') setPower(data.power);
     if (typeof data.brightness === 'number') setBrightness(data.brightness);
     if (typeof data.speed === 'number') setSpeed(data.speed);
-
-    if (typeof data.effect === 'string') {
-      const pending = pendingEffectRef.current;
-      const recentlySent = pending.id && Date.now() - pending.at < 2000;
-      if (recentlySent && data.effect !== pending.id) {
-        // ESP8266 rejected an effect because old firmware is still flashed
-        setFirmwareNotice(
-          `Hardware kept "${data.effect}" instead of "${pending.id}". Flash the updated firmware/esp8266_led_controller.ino to unlock all 17 transitions on your strip.`
-        );
-        pendingEffectRef.current = { id: null, at: 0 };
-      } else {
-        if (data.effect === pending.id) {
-          setFirmwareNotice('');
-          pendingEffectRef.current = { id: null, at: 0 };
-        }
-        setEffect(data.effect);
-      }
-    }
+    if (typeof data.effect === 'string') setEffect(data.effect);
 
     if (
       typeof data.red === 'number' &&
@@ -90,92 +104,115 @@ export default function App() {
     };
   }, [applyRemoteStatus, brightnessDispatcher, colorDispatcher, speedDispatcher]);
 
-  const handleColorDrag = (nextHsv) => {
-    isInteractingRef.current = true;
-    setHsv(nextHsv);
-    setEffect('solid');
-    const nextRgb = hsvToRgb(nextHsv.h, nextHsv.s, nextHsv.v);
-    const nextHex = rgbToHex(nextRgb.r, nextRgb.g, nextRgb.b);
-    colorDispatcher.send(() => {
-      transportRef.current?.sendColor(nextHex);
-    }, false);
-  };
+  const handleColorDrag = useCallback(
+    (nextHsv) => {
+      markInteraction(true);
+      setHsv(nextHsv);
+      setEffect('solid');
+      const nextRgb = hsvToRgb(nextHsv.h, nextHsv.s, nextHsv.v);
+      const nextHex = rgbToHex(nextRgb.r, nextRgb.g, nextRgb.b);
+      colorDispatcher.send(() => {
+        transportRef.current?.sendColor(nextHex);
+      }, false);
+    },
+    [colorDispatcher, markInteraction]
+  );
 
-  const handleColorRelease = (nextHsv) => {
-    setHsv(nextHsv);
-    setEffect('solid');
-    const nextRgb = hsvToRgb(nextHsv.h, nextHsv.s, nextHsv.v);
-    const nextHex = rgbToHex(nextRgb.r, nextRgb.g, nextRgb.b);
-    colorDispatcher.send(() => {
-      transportRef.current?.sendColor(nextHex);
-    }, true);
-    setTimeout(() => {
-      isInteractingRef.current = false;
-    }, 120);
-  };
+  const handleColorRelease = useCallback(
+    (nextHsv) => {
+      markInteraction(false);
+      setHsv(nextHsv);
+      setEffect('solid');
+      const nextRgb = hsvToRgb(nextHsv.h, nextHsv.s, nextHsv.v);
+      const nextHex = rgbToHex(nextRgb.r, nextRgb.g, nextRgb.b);
+      colorDispatcher.send(() => {
+        transportRef.current?.sendColor(nextHex);
+      }, true);
+    },
+    [colorDispatcher, markInteraction]
+  );
 
-  const handlePresetSelect = (hexCode) => {
-    const parsed = hexToRgb(hexCode);
-    if (!parsed) return;
-    setHsv(rgbToHsv(parsed.r, parsed.g, parsed.b));
-    setEffect('solid');
-    colorDispatcher.send(() => {
-      transportRef.current?.sendColor(hexCode);
-    }, true);
-  };
+  const handlePresetSelect = useCallback(
+    (hexCode) => {
+      const parsed = hexToRgb(hexCode);
+      if (!parsed) return;
+      markInteraction(false);
+      setHsv(rgbToHsv(parsed.r, parsed.g, parsed.b));
+      setEffect('solid');
+      colorDispatcher.send(() => {
+        transportRef.current?.sendColor(hexCode);
+      }, true);
+    },
+    [colorDispatcher, markInteraction]
+  );
 
-  const handleTogglePower = () => {
-    const nextPower = !power;
-    setPower(nextPower);
-    transportRef.current?.sendPower(nextPower);
-  };
+  const handleTogglePower = useCallback(() => {
+    markInteraction(false);
+    setPower((prev) => {
+      const next = !prev;
+      transportRef.current?.sendPower(next);
+      return next;
+    });
+  }, [markInteraction]);
 
-  const handleBrightnessDrag = (val) => {
-    isInteractingRef.current = true;
-    setBrightness(val);
-    brightnessDispatcher.send(() => {
-      transportRef.current?.sendBrightness(val);
-    }, false);
-  };
+  const handleBrightnessDrag = useCallback(
+    (val) => {
+      markInteraction(true);
+      setBrightness(val);
+      brightnessDispatcher.send(() => {
+        transportRef.current?.sendBrightness(val);
+      }, false);
+    },
+    [brightnessDispatcher, markInteraction]
+  );
 
-  const handleBrightnessRelease = (val) => {
-    setBrightness(val);
-    brightnessDispatcher.send(() => {
-      transportRef.current?.sendBrightness(val);
-    }, true);
-    setTimeout(() => {
-      isInteractingRef.current = false;
-    }, 120);
-  };
+  const handleBrightnessRelease = useCallback(
+    (val) => {
+      markInteraction(false);
+      setBrightness(val);
+      brightnessDispatcher.send(() => {
+        transportRef.current?.sendBrightness(val);
+      }, true);
+    },
+    [brightnessDispatcher, markInteraction]
+  );
 
-  const handleEffectChange = (nextEffect) => {
-    setFirmwareNotice('');
-    pendingEffectRef.current = { id: nextEffect, at: Date.now() };
-    setEffect(nextEffect);
-    if (!power) {
-      setPower(true);
-      transportRef.current?.sendPower(true);
-    }
-    transportRef.current?.sendEffect(nextEffect);
-  };
+  const handleEffectChange = useCallback(
+    (nextEffect) => {
+      markInteraction(false);
+      setFirmwareNotice('');
+      pendingEffectRef.current = { id: nextEffect, at: Date.now() };
+      setEffect(nextEffect);
+      if (!power) {
+        setPower(true);
+        transportRef.current?.sendPower(true);
+      }
+      transportRef.current?.sendEffect(nextEffect);
+    },
+    [markInteraction, power]
+  );
 
-  const handleSpeedDrag = (val) => {
-    isInteractingRef.current = true;
-    setSpeed(val);
-    speedDispatcher.send(() => {
-      transportRef.current?.sendSpeed(val);
-    }, false);
-  };
+  const handleSpeedDrag = useCallback(
+    (val) => {
+      markInteraction(true);
+      setSpeed(val);
+      speedDispatcher.send(() => {
+        transportRef.current?.sendSpeed(val);
+      }, false);
+    },
+    [markInteraction, speedDispatcher]
+  );
 
-  const handleSpeedRelease = (val) => {
-    setSpeed(val);
-    speedDispatcher.send(() => {
-      transportRef.current?.sendSpeed(val);
-    }, true);
-    setTimeout(() => {
-      isInteractingRef.current = false;
-    }, 120);
-  };
+  const handleSpeedRelease = useCallback(
+    (val) => {
+      markInteraction(false);
+      setSpeed(val);
+      speedDispatcher.send(() => {
+        transportRef.current?.sendSpeed(val);
+      }, true);
+    },
+    [markInteraction, speedDispatcher]
+  );
 
   return (
     <div className="app-shell">

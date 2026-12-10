@@ -17,7 +17,7 @@ export default function SmoothColorPalette({
 
   const activeColorCss = `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`;
 
-  // Draw crisp high-DPI circular color wheel once (and on resize)
+  // Draw crisp circular color wheel once (only redraw if size changes noticeably)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -28,10 +28,12 @@ export default function SmoothColorPalette({
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const pxSize = Math.round(size * dpr);
 
-      if (canvas.width !== pxSize || canvas.height !== pxSize) {
-        canvas.width = pxSize;
-        canvas.height = pxSize;
+      if (Math.abs(canvas.width - pxSize) <= 4 && Math.abs(canvas.height - pxSize) <= 4) {
+        return;
       }
+
+      canvas.width = pxSize;
+      canvas.height = pxSize;
 
       const ctx = canvas.getContext('2d');
       const img = ctx.createImageData(pxSize, pxSize);
@@ -53,7 +55,6 @@ export default function SmoothColorPalette({
             const sat = (dist / radius) * 100;
             const c = hsvToRgb(angle, sat, 100);
 
-            // Soft anti-aliased edge on outer 1.5px
             const edgeAlpha =
               dist > radius - 1.5 * dpr
                 ? Math.max(0, Math.min(1, (radius - dist) / (1.5 * dpr)))
@@ -98,9 +99,8 @@ export default function SmoothColorPalette({
     else onColorDrag(nextHsv);
   };
 
-  // Compute puck coordinates inside the circle (in %)
   const rad = (hsv.h * Math.PI) / 180;
-  const rPct = Math.min(100, Math.max(0, hsv.s)) * 0.485; // keep puck inside outer bezel
+  const rPct = Math.min(100, Math.max(0, hsv.s)) * 0.485;
   const puckX = 50 + rPct * Math.cos(rad);
   const puckY = 50 + rPct * Math.sin(rad);
 
@@ -114,7 +114,7 @@ export default function SmoothColorPalette({
             style={{
               backgroundColor: activeColorCss,
               boxShadow: power
-                ? `0 0 14px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.8)`
+                ? `0 0 12px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.75)`
                 : 'none',
             }}
           />
@@ -128,16 +128,18 @@ export default function SmoothColorPalette({
           className={`color-wheel-wrap ${dragging ? 'dragging' : ''}`}
           style={{
             boxShadow: power
-              ? `0 0 36px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.22), inset 0 0 0 2px rgba(255,255,255,0.12)`
+              ? `0 0 28px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.2), inset 0 0 0 2px rgba(255,255,255,0.12)`
               : 'inset 0 0 0 2px rgba(255,255,255,0.1)',
           }}
           onPointerDown={(e) => {
+            e.preventDefault();
             e.currentTarget.setPointerCapture(e.pointerId);
             setDragging(true);
             pickFromPointer(e.clientX, e.clientY, false);
           }}
           onPointerMove={(e) => {
             if (!dragging) return;
+            e.preventDefault();
             pickFromPointer(e.clientX, e.clientY, false);
           }}
           onPointerUp={(e) => {

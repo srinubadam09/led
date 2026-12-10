@@ -1,12 +1,82 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Gauge, SunMedium } from 'lucide-react';
 import { EFFECT_CATEGORIES, EFFECT_OPTIONS } from '../constants/mqttConfig';
+import { clamp } from '../utils/colorMath';
 
 const SPEED_PRESETS = [
   { label: 'Fast', value: 12 },
   { label: 'Normal', value: 35 },
   { label: 'Slow', value: 110 },
 ];
+
+function SmoothSlider({ min, max, value, accentColor, onDrag, onRelease, ariaLabel }) {
+  const trackRef = useRef(null);
+  const [dragging, setDragging] = useState(false);
+
+  const computeValue = (clientX) => {
+    const el = trackRef.current;
+    if (!el) return value;
+    const rect = el.getBoundingClientRect();
+    const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
+    return Math.round(min + ratio * (max - min));
+  };
+
+  const pct = clamp(((value - min) / (max - min)) * 100, 0, 100);
+
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      tabIndex={0}
+      aria-label={ariaLabel}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      className={`smooth-slider ${dragging ? 'dragging' : ''}`}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDragging(true);
+        onDrag(computeValue(e.clientX));
+      }}
+      onPointerMove={(e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        onDrag(computeValue(e.clientX));
+      }}
+      onPointerUp={(e) => {
+        if (!dragging) return;
+        setDragging(false);
+        onRelease(computeValue(e.clientX));
+      }}
+      onPointerCancel={() => {
+        if (!dragging) return;
+        setDragging(false);
+        onRelease(value);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          onRelease(clamp(value + 1, min, max));
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          onRelease(clamp(value - 1, min, max));
+        }
+      }}
+    >
+      <div className="smooth-slider-rail">
+        <div
+          className="smooth-slider-fill"
+          style={{ width: `${pct}%`, background: accentColor }}
+        />
+      </div>
+      <div
+        className="smooth-slider-thumb"
+        style={{ left: `${pct}%` }}
+      />
+    </div>
+  );
+}
 
 export default function ControlDeck({
   brightness,
@@ -27,7 +97,7 @@ export default function ControlDeck({
 
   return (
     <div className="controls-column">
-      {/* Brightness & Speed First on Mobile-Friendly Flow */}
+      {/* Brightness & Speed */}
       <div className="panel-card faders-card">
         <div className="fader-block">
           <div className="fader-head">
@@ -38,19 +108,14 @@ export default function ControlDeck({
             <span className="fader-badge mono">{brightness}%</span>
           </div>
 
-          <input
-            type="range"
-            min="0"
-            max="100"
+          <SmoothSlider
+            min={0}
+            max={100}
             value={brightness}
-            className="studio-range"
-            style={{
-              background: `linear-gradient(90deg, #00d9ff ${brightness}%, #1f2737 ${brightness}%)`,
-            }}
-            onChange={(e) => onBrightnessDrag(Number(e.target.value))}
-            onPointerUp={(e) => onBrightnessRelease(Number(e.target.value))}
-            onTouchEnd={(e) => onBrightnessRelease(Number(e.target.value))}
-            onKeyUp={(e) => onBrightnessRelease(Number(e.target.value))}
+            accentColor="linear-gradient(90deg, #0099ff, #00d9ff)"
+            ariaLabel="Brightness"
+            onDrag={onBrightnessDrag}
+            onRelease={onBrightnessRelease}
           />
           <div className="fader-scale">
             <span>0%</span>
@@ -84,19 +149,14 @@ export default function ControlDeck({
             </div>
           </div>
 
-          <input
-            type="range"
-            min="5"
-            max="200"
+          <SmoothSlider
+            min={5}
+            max={200}
             value={speed}
-            className="studio-range"
-            style={{
-              background: `linear-gradient(90deg, #2fe68a ${((speed - 5) / 195) * 100}%, #1f2737 ${((speed - 5) / 195) * 100}%)`,
-            }}
-            onChange={(e) => onSpeedDrag(Number(e.target.value))}
-            onPointerUp={(e) => onSpeedRelease(Number(e.target.value))}
-            onTouchEnd={(e) => onSpeedRelease(Number(e.target.value))}
-            onKeyUp={(e) => onSpeedRelease(Number(e.target.value))}
+            accentColor="linear-gradient(90deg, #2fe68a, #00d9ff)"
+            ariaLabel="Transition Speed"
+            onDrag={onSpeedDrag}
+            onRelease={onSpeedRelease}
           />
           <div className="fader-scale">
             <span>Fast (5 ms)</span>

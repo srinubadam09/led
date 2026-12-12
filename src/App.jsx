@@ -107,7 +107,7 @@ export default function App() {
   useEffect(() => {
     const transport = new LedTransport({
       onStatus: applyRemoteStatus,
-      onLog: () => {},
+      onLog: () => { },
       onConnectionChange: setConnStatus,
     });
     transportRef.current = transport;
@@ -279,7 +279,7 @@ export default function App() {
           <div className="brand">
             <div className={`conn-dot ${connStatus.mqttConnected ? 'online' : ''}`} />
             <div>
-              <h1>LED Studio</h1>
+              <h1>Welcome to Badam's Zone</h1>
               <p className="conn-sub">
                 {connStatus.mqttConnected ? 'MQTT Connected' : connStatus.label}
               </p>

@@ -1,6 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { Gauge, SunMedium } from 'lucide-react';
-import { EFFECT_CATEGORIES, EFFECT_OPTIONS } from '../constants/mqttConfig';
+import { Gauge, Pipette, Plus, SunMedium, Trash2 } from 'lucide-react';
+import {
+  CUSTOM_STYLES,
+  EFFECT_CATEGORIES,
+  EFFECT_OPTIONS,
+} from '../constants/mqttConfig';
 import { clamp } from '../utils/colorMath';
 
 const SPEED_PRESETS = [
@@ -70,10 +74,7 @@ function SmoothSlider({ min, max, value, accentColor, onDrag, onRelease, ariaLab
           style={{ width: `${pct}%`, background: accentColor }}
         />
       </div>
-      <div
-        className="smooth-slider-thumb"
-        style={{ left: `${pct}%` }}
-      />
+      <div className="smooth-slider-thumb" style={{ left: `${pct}%` }} />
     </div>
   );
 }
@@ -82,18 +83,63 @@ export default function ControlDeck({
   brightness,
   effect,
   speed,
+  wheelHex,
+  customTransitions,
   onBrightnessDrag,
   onBrightnessRelease,
   onEffectChange,
   onSpeedDrag,
   onSpeedRelease,
+  onSaveCustomTransition,
+  onDeleteCustomTransition,
 }) {
   const [category, setCategory] = useState('all');
+  const [draftName, setDraftName] = useState('');
+  const [draftStyle, setDraftStyle] = useState('wave');
+  const [draftColors, setDraftColors] = useState(['FF0077', '5500FF', '00F0FF']);
 
-  const visibleEffects =
+  const buildPayload = (style, colors) =>
+    `custom:${style}:${colors[0]}:${colors[1]}:${colors[2]}`;
+
+  const updateDraftColor = (idx, hex6, preview = true) => {
+    const clean = hex6.replace(/^#/, '').toUpperCase();
+    const next = draftColors.map((c, i) => (i === idx ? clean : c));
+    setDraftColors(next);
+    if (preview) {
+      onEffectChange(buildPayload(draftStyle, next));
+    }
+  };
+
+  const handleStylePick = (styleId) => {
+    setDraftStyle(styleId);
+    onEffectChange(buildPayload(styleId, draftColors));
+  };
+
+  const handleSaveCustom = (e) => {
+    e.preventDefault();
+    const styleLabel =
+      CUSTOM_STYLES.find((s) => s.id === draftStyle)?.label || 'Custom';
+    const label = draftName.trim() || `My ${styleLabel}`;
+    const payload = buildPayload(draftStyle, draftColors);
+    onSaveCustomTransition({
+      id: `user_${Date.now()}`,
+      label,
+      payload,
+      colors: [...draftColors],
+    });
+    onEffectChange(payload);
+    setDraftName('');
+  };
+
+  const visibleBuiltIn =
     category === 'all'
       ? EFFECT_OPTIONS
+      : category === 'custom'
+      ? []
       : EFFECT_OPTIONS.filter((item) => item.category === category);
+
+  const visibleCustom =
+    category === 'all' || category === 'custom' ? customTransitions : [];
 
   return (
     <div className="controls-column">
@@ -183,8 +229,106 @@ export default function ControlDeck({
           </div>
         </div>
 
+        {category === 'custom' && (
+          <form className="custom-builder" onSubmit={handleSaveCustom}>
+            <div className="custom-builder-row">
+              <span className="builder-label">1. Motion Style</span>
+              <div className="custom-style-pills">
+                {CUSTOM_STYLES.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`style-pill ${draftStyle === st.id ? 'active' : ''}`}
+                    onClick={() => handleStylePick(st.id)}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="custom-builder-row">
+              <span className="builder-label">2. Pick 3 Colors (tap swatch or grab Wheel)</span>
+              <div className="custom-color-slots">
+                {draftColors.map((hexVal, idx) => (
+                  <div key={idx} className="color-slot">
+                    <label className="slot-swatch-wrap" title={`Pick Color ${idx + 1}`}>
+                      <input
+                        type="color"
+                        value={`#${hexVal}`}
+                        onChange={(e) => updateDraftColor(idx, e.target.value, true)}
+                      />
+                      <span
+                        className="slot-swatch"
+                        style={{ backgroundColor: `#${hexVal}` }}
+                      />
+                      <span className="slot-hex mono">#{hexVal}</span>
+                    </label>
+                    <button
+                      type="button"
+                      className="use-wheel-btn"
+                      onClick={() => updateDraftColor(idx, wheelHex, true)}
+                      title="Use current Color Wheel color"
+                    >
+                      <Pipette size={12} />
+                      <span>Wheel</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="custom-save-row">
+              <input
+                type="text"
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                placeholder="Name (e.g. Diwali Gold)"
+                maxLength={24}
+                className="custom-name-input"
+              />
+              <button type="submit" className="save-custom-btn">
+                <Plus size={15} />
+                <span>Save &amp; Run</span>
+              </button>
+            </div>
+          </form>
+        )}
+
         <div className="effect-grid">
-          {visibleEffects.map((item) => {
+          {visibleCustom.map((item) => {
+            const active = effect === item.payload;
+            return (
+              <div
+                key={item.id}
+                className={`effect-tile custom-tile ${active ? 'active' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="custom-tile-main"
+                  onClick={() => onEffectChange(item.payload)}
+                >
+                  <div
+                    className="effect-preview-bar"
+                    style={{
+                      background: `linear-gradient(90deg, #${item.colors[0]}, #${item.colors[1]}, #${item.colors[2]})`,
+                    }}
+                  />
+                  <span className="effect-name">{item.label}</span>
+                </button>
+                <button
+                  type="button"
+                  className="delete-custom-btn"
+                  aria-label={`Delete ${item.label}`}
+                  onClick={() => onDeleteCustomTransition(item.id)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            );
+          })}
+
+          {visibleBuiltIn.map((item) => {
             const active = effect === item.id;
             return (
               <button
@@ -199,6 +343,12 @@ export default function ControlDeck({
             );
           })}
         </div>
+
+        {category === 'custom' && visibleCustom.length === 0 && (
+          <p className="custom-empty-hint">
+            Build your own transition above and hit <strong>Save &amp; Run</strong> — it will appear here and run on your ESP8266 strip without re-flashing.
+          </p>
+        )}
       </div>
     </div>
   );

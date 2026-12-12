@@ -23,11 +23,21 @@ export const DEFAULT_CONNECTION = {
 };
 
 export const EFFECT_CATEGORIES = [
-  { id: 'all', label: 'All (25)' },
+  { id: 'all', label: 'All' },
   { id: 'basic', label: 'Basic' },
   { id: 'chase', label: 'Chase' },
   { id: 'rainbow', label: 'Waves & Glow' },
   { id: 'ambient', label: 'Ambient' },
+  { id: 'custom', label: '+ Custom' },
+];
+
+export const CUSTOM_STYLES = [
+  { id: 'wave', label: 'Liquid Wave' },
+  { id: 'gradient', label: 'Flow Gradient' },
+  { id: 'chase', label: 'Color Chase' },
+  { id: 'sparkle', label: 'Sparkle' },
+  { id: 'pulse', label: 'Breathing' },
+  { id: 'comet', label: 'Comet' },
 ];
 
 export const EFFECT_OPTIONS = [

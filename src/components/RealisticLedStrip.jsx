@@ -1,6 +1,27 @@
 import React, { useEffect, useRef } from 'react';
 import { LED_COUNT } from '../constants/mqttConfig';
-import { neoPixelHue16ToRgb } from '../utils/colorMath';
+import { hexToRgb, neoPixelHue16ToRgb } from '../utils/colorMath';
+
+function parseCustomEffect(effect) {
+  if (typeof effect !== 'string' || !effect.startsWith('custom:')) return null;
+  const parts = effect.split(':');
+  if (parts.length !== 5) return null;
+  const [, style, h1, h2, h3] = parts;
+  const c1 = hexToRgb(h1);
+  const c2 = hexToRgb(h2);
+  const c3 = hexToRgb(h3);
+  if (!c1 || !c2 || !c3) return null;
+  return { style, c1, c2, c3 };
+}
+
+function lerpRgb(a, b, t) {
+  const k = Math.max(0, Math.min(1, t));
+  return {
+    r: a.r + (b.r - a.r) * k,
+    g: a.g + (b.g - a.g) * k,
+    b: a.b + (b.b - a.b) * k,
+  };
+}
 
 function heatColor(t) {
   const t192 = Math.round((t / 255) * 191);
@@ -145,6 +166,89 @@ export default function RealisticLedStrip({
       const s = simRef.current;
       const { red: r, green: g, blue: b, effect: fx } = p;
       s.step = (s.step + 1) % 65536;
+
+      const custom = parseCustomEffect(fx);
+      if (custom) {
+        const { style, c1, c2, c3 } = custom;
+        if (style === 'wave') {
+          const t = s.step * 0.09;
+          for (let i = 0; i < LED_COUNT; i++) {
+            const w1 = (Math.sin(i * 0.055 + t) + 1) * 0.5;
+            const w2 = (Math.sin(i * 0.03 - t * 0.8) + 1) * 0.5;
+            const crest = Math.pow(w1 * w2, 2);
+            const base = lerpRgb(c1, c2, (w1 + (1 - w2)) * 0.5);
+            const depth = 0.4 + 0.6 * w1;
+            s.bufR[i] = Math.min(255, base.r * depth + c3.r * crest * 0.9);
+            s.bufG[i] = Math.min(255, base.g * depth + c3.g * crest * 0.9);
+            s.bufB[i] = Math.min(255, base.b * depth + c3.b * crest * 0.9);
+          }
+        } else if (style === 'gradient') {
+          const shift = s.step * 0.018;
+          for (let i = 0; i < LED_COUNT; i++) {
+            const pos = (((i * 3) / LED_COUNT + shift) % 3 + 3) % 3;
+            const seg = Math.floor(pos);
+            const frac = pos - seg;
+            const col =
+              seg === 0
+                ? lerpRgb(c1, c2, frac)
+                : seg === 1
+                ? lerpRgb(c2, c3, frac)
+                : lerpRgb(c3, c1, frac);
+            s.bufR[i] = col.r;
+            s.bufG[i] = col.g;
+            s.bufB[i] = col.b;
+          }
+        } else if (style === 'chase') {
+          const offset = s.step % 3;
+          const palette = [c1, c2, c3];
+          for (let i = 0; i < LED_COUNT; i++) {
+            if ((i + offset) % 3 === 0) {
+              const col = palette[Math.floor(i / 3) % 3];
+              s.bufR[i] = col.r;
+              s.bufG[i] = col.g;
+              s.bufB[i] = col.b;
+            } else {
+              s.bufR[i] = 0;
+              s.bufG[i] = 0;
+              s.bufB[i] = 0;
+            }
+          }
+        } else if (style === 'sparkle') {
+          fadeBuf(0.89);
+          const palette = [c1, c2, c3];
+          for (let k = 0; k < 5; k++) {
+            const idx = Math.floor(Math.random() * LED_COUNT);
+            const col = palette[Math.floor(Math.random() * 3)];
+            s.bufR[idx] = col.r;
+            s.bufG[idx] = col.g;
+            s.bufB[idx] = col.b;
+          }
+        } else if (style === 'pulse') {
+          const total = s.step * 4;
+          const phase = total % 256;
+          const cycle = Math.floor(total / 256) % 3;
+          const palette = [c1, c2, c3];
+          const col = palette[cycle];
+          const tri = phase < 128 ? phase * 2 : (255 - phase) * 2;
+          const level = Math.max(0.06, Math.pow(tri / 255, 1.8));
+          for (let i = 0; i < LED_COUNT; i++) {
+            s.bufR[i] = col.r * level;
+            s.bufG[i] = col.g * level;
+            s.bufB[i] = col.b * level;
+          }
+        } else if (style === 'comet') {
+          fadeBuf(0.86);
+          for (let k = 0; k < 4; k++) {
+            const idx = (s.position + k) % LED_COUNT;
+            const col = k >= 2 ? c3 : k === 1 ? c2 : c1;
+            s.bufR[idx] = col.r;
+            s.bufG[idx] = col.g;
+            s.bufB[idx] = col.b;
+          }
+          s.position = (s.position + 2) % LED_COUNT;
+        }
+        return;
+      }
 
       if (fx === 'running') {
         s.bufR.fill(0); s.bufG.fill(0); s.bufB.fill(0);
@@ -380,9 +484,12 @@ export default function RealisticLedStrip({
   }, []);
 
   const brFactor = power ? Math.max(0.14, Math.pow(brightness / 100, 0.55)) : 0;
+  const customParsed = parseCustomEffect(effect);
   const waveGlow = WAVE_PALETTES[effect]?.glow;
   const ambientGlow = !power
     ? 'none'
+    : customParsed
+    ? `radial-gradient(ellipse 80% 90% at 50% 50%, rgba(${customParsed.c1.r},${customParsed.c1.g},${customParsed.c1.b},${(0.32 * brFactor).toFixed(3)}), rgba(${customParsed.c2.r},${customParsed.c2.g},${customParsed.c2.b},${(0.22 * brFactor).toFixed(3)}) 50%, transparent 82%)`
     : waveGlow
     ? `radial-gradient(ellipse 80% 90% at 50% 50%, ${waveGlow[0]}${(0.3 * brFactor).toFixed(3)}), ${waveGlow[1]}${(0.2 * brFactor).toFixed(3)}) 50%, transparent 82%)`
     : ['rainbow', 'rainbow_chase', 'plasma', 'fireworks'].includes(effect)
@@ -398,7 +505,13 @@ export default function RealisticLedStrip({
       <div className="ambient-wall-wash" style={{ background: ambientGlow }} />
       <canvas ref={canvasRef} className="led-canvas" />
       <div className="strip-hud mono">
-        <span>{power ? effect.replace('_', ' ').toUpperCase() : 'OFF'}</span>
+        <span>
+          {power
+            ? customParsed
+              ? `CUSTOM ${customParsed.style.toUpperCase()}`
+              : effect.replace('_', ' ').toUpperCase()
+            : 'OFF'}
+        </span>
         <span>·</span>
         <span>{brightness}%</span>
       </div>

@@ -69,6 +69,15 @@ uint16_t rainbowHue = 0;
 uint16_t effectStep = 0;
 uint8_t fwCooldown = 0;
 
+// Custom user-defined transition state (custom:<style>:<HEX1>:<HEX2>:<HEX3>)
+bool isCustomActive = false;
+String customStyle = "wave";
+uint8_t customC[3][3] = {
+  {255, 0, 119},
+  {85, 0, 255},
+  {0, 240, 255}
+};
+
 // Unscaled RGB buffer for smooth fades/trails without brightness quantization
 uint8_t bufR[LED_COUNT];
 uint8_t bufG[LED_COUNT];
@@ -129,7 +138,54 @@ void resetEffectState() {
   clearBuffers();
 }
 
-bool isValidEffect(const String& e) {
+bool parseHex6(const String& hex, uint8_t& r, uint8_t& g, uint8_t& b) {
+  if (hex.length() != 6) return false;
+  for (int i = 0; i < 6; i++) {
+    if (!isxdigit(hex[i])) return false;
+  }
+  long number = strtol(hex.c_str(), NULL, 16);
+  r = (number >> 16) & 0xFF;
+  g = (number >> 8) & 0xFF;
+  b = number & 0xFF;
+  return true;
+}
+
+bool parseCustomEffect(const String& e, bool applyState) {
+  if (!e.startsWith("custom:")) return false;
+
+  int p1 = e.indexOf(':', 7);
+  int p2 = (p1 > 0) ? e.indexOf(':', p1 + 1) : -1;
+  int p3 = (p2 > 0) ? e.indexOf(':', p2 + 1) : -1;
+  if (p1 < 0 || p2 < 0 || p3 < 0) return false;
+
+  String style = e.substring(7, p1);
+  if (
+    style != "wave" &&
+    style != "gradient" &&
+    style != "chase" &&
+    style != "sparkle" &&
+    style != "pulse" &&
+    style != "comet"
+  ) {
+    return false;
+  }
+
+  uint8_t r1, g1, b1, r2, g2, b2, r3, g3, b3;
+  if (!parseHex6(e.substring(p1 + 1, p2), r1, g1, b1)) return false;
+  if (!parseHex6(e.substring(p2 + 1, p3), r2, g2, b2)) return false;
+  if (!parseHex6(e.substring(p3 + 1), r3, g3, b3)) return false;
+
+  if (applyState) {
+    customStyle = style;
+    customC[0][0] = r1; customC[0][1] = g1; customC[0][2] = b1;
+    customC[1][0] = r2; customC[1][1] = g2; customC[1][2] = b2;
+    customC[2][0] = r3; customC[2][1] = g3; customC[2][2] = b3;
+    isCustomActive = true;
+  }
+  return true;
+}
+
+bool isBuiltInEffect(const String& e) {
   return (
     e == "solid" ||
     e == "wipe" ||
@@ -157,6 +213,10 @@ bool isValidEffect(const String& e) {
     e == "twinkle" ||
     e == "fireworks"
   );
+}
+
+bool isValidEffect(const String& e) {
+  return isBuiltInEffect(e) || parseCustomEffect(e, false);
 }
 
 void unpackColor32(uint32_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
@@ -194,8 +254,116 @@ void renderWavePalette(
   strip.show();
 }
 
+void renderCustomEffect() {
+  if (customStyle == "wave") {
+    float t = effectStep * 0.09f;
+    for (uint16_t i = 0; i < LED_COUNT; i++) {
+      float w1 = (sinf(i * 0.055f + t) + 1.0f) * 0.5f;
+      float w2 = (sinf(i * 0.030f - t * 0.8f) + 1.0f) * 0.5f;
+      float crest = w1 * w2;
+      crest = crest * crest;
+      float mix = (w1 + (1.0f - w2)) * 0.5f;
+      float depth = 0.4f + 0.6f * w1;
+
+      float baseR = customC[0][0] + (customC[1][0] - customC[0][0]) * mix;
+      float baseG = customC[0][1] + (customC[1][1] - customC[0][1]) * mix;
+      float baseB = customC[0][2] + (customC[1][2] - customC[0][2]) * mix;
+
+      uint8_t r = (uint8_t)constrain((int)(baseR * depth + customC[2][0] * crest * 0.9f), 0, 255);
+      uint8_t g = (uint8_t)constrain((int)(baseG * depth + customC[2][1] * crest * 0.9f), 0, 255);
+      uint8_t b = (uint8_t)constrain((int)(baseB * depth + customC[2][2] * crest * 0.9f), 0, 255);
+      strip.setPixelColor(i, strip.Color(r, g, b));
+    }
+    strip.show();
+  }
+  else if (customStyle == "gradient") {
+    float shift = effectStep * 0.018f;
+    for (uint16_t i = 0; i < LED_COUNT; i++) {
+      float pos = fmodf(((float)i * 3.0f / LED_COUNT) + shift, 3.0f);
+      if (pos < 0) pos += 3.0f;
+      uint8_t seg = (uint8_t)pos;
+      float frac = pos - seg;
+      uint8_t nextSeg = (seg + 1) % 3;
+
+      uint8_t r = (uint8_t)(customC[seg][0] + (customC[nextSeg][0] - customC[seg][0]) * frac);
+      uint8_t g = (uint8_t)(customC[seg][1] + (customC[nextSeg][1] - customC[seg][1]) * frac);
+      uint8_t b = (uint8_t)(customC[seg][2] + (customC[nextSeg][2] - customC[seg][2]) * frac);
+      strip.setPixelColor(i, strip.Color(r, g, b));
+    }
+    strip.show();
+  }
+  else if (customStyle == "chase") {
+    uint8_t offset = effectStep % 3;
+    for (uint16_t i = 0; i < LED_COUNT; i++) {
+      if ((i + offset) % 3 == 0) {
+        uint8_t cIdx = (i / 3) % 3;
+        strip.setPixelColor(i, strip.Color(customC[cIdx][0], customC[cIdx][1], customC[cIdx][2]));
+      } else {
+        strip.setPixelColor(i, 0);
+      }
+    }
+    strip.show();
+  }
+  else if (customStyle == "sparkle") {
+    fadeBuffers(228);
+    for (uint8_t k = 0; k < 5; k++) {
+      uint16_t idx = random(0, LED_COUNT);
+      uint8_t cIdx = random(0, 3);
+      bufR[idx] = customC[cIdx][0];
+      bufG[idx] = customC[cIdx][1];
+      bufB[idx] = customC[cIdx][2];
+    }
+    flushBuffer();
+  }
+  else if (customStyle == "pulse") {
+    uint32_t total = (uint32_t)effectStep * 4UL;
+    uint8_t phase = total & 0xFF;
+    uint8_t cIdx = (total >> 8) % 3;
+    uint16_t tri = (phase < 128) ? (phase * 2) : ((255 - phase) * 2);
+    uint16_t level = (tri * tri) >> 8;
+    uint8_t r = ((uint16_t)customC[cIdx][0] * level) >> 8;
+    uint8_t g = ((uint16_t)customC[cIdx][1] * level) >> 8;
+    uint8_t b = ((uint16_t)customC[cIdx][2] * level) >> 8;
+    strip.fill(strip.Color(r, g, b), 0, LED_COUNT);
+    strip.show();
+  }
+  else if (customStyle == "comet") {
+    fadeBuffers(220);
+    for (uint8_t k = 0; k < 4; k++) {
+      uint16_t idx = (position + k) % LED_COUNT;
+      uint8_t cIdx = (k >= 2) ? 2 : (k == 1 ? 1 : 0);
+      bufR[idx] = customC[cIdx][0];
+      bufG[idx] = customC[cIdx][1];
+      bufB[idx] = customC[cIdx][2];
+    }
+    flushBuffer();
+    position = (position + 2) % LED_COUNT;
+  }
+}
+
+void applyEffectSelection(const String& e) {
+  if (parseCustomEffect(e, true)) {
+    currentEffect = e;
+  } else if (isBuiltInEffect(e)) {
+    isCustomActive = false;
+    currentEffect = e;
+  } else {
+    return;
+  }
+
+  resetEffectState();
+  if (powerState) {
+    if (currentEffect == "solid") {
+      showSolid();
+    } else {
+      strip.clear();
+      strip.show();
+    }
+  }
+}
+
 // =================================================
-// 6. LED EFFECT ENGINE (25 TRANSITIONS)
+// 6. LED EFFECT ENGINE (25 BUILT-IN + CUSTOM)
 // =================================================
 
 void updateEffect() {
@@ -209,6 +377,12 @@ void updateEffect() {
   }
 
   effectStep++;
+
+  if (isCustomActive) {
+    renderCustomEffect();
+    yield();
+    return;
+  }
 
   // 1. Color Wipe
   if (currentEffect == "wipe") {
@@ -233,7 +407,7 @@ void updateEffect() {
   else if (currentEffect == "breathing") {
     uint8_t phase = (effectStep * 4) & 0xFF;
     uint16_t tri = (phase < 128) ? (phase * 2) : ((255 - phase) * 2);
-    uint16_t level = (tri * tri) >> 8; // 0..255 smooth quadratic curve
+    uint16_t level = (tri * tri) >> 8;
     uint8_t r = ((uint16_t)red * level) >> 8;
     uint8_t g = ((uint16_t)green * level) >> 8;
     uint8_t b = ((uint16_t)blue * level) >> 8;
@@ -466,7 +640,7 @@ void updateEffect() {
 void publishStatus() {
   if (!mqttClient.connected()) return;
 
-  char status[200];
+  char status[240];
   snprintf(
     status,
     sizeof(status),
@@ -520,23 +694,15 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   }
   // COLOR
   else if (receivedTopic == topicColor) {
-    if (message.length() == 6) {
-      bool valid = true;
-      for (unsigned int i = 0; i < 6; i++) {
-        if (!isxdigit(message[i])) {
-          valid = false;
-          break;
-        }
-      }
-      if (valid) {
-        long number = strtol(message.c_str(), NULL, 16);
-        red = (number >> 16) & 0xFF;
-        green = (number >> 8) & 0xFF;
-        blue = number & 0xFF;
-        currentEffect = "solid";
-        resetEffectState();
-        if (powerState) showSolid();
-      }
+    uint8_t r, g, b;
+    if (parseHex6(message, r, g, b)) {
+      red = r;
+      green = g;
+      blue = b;
+      isCustomActive = false;
+      currentEffect = "solid";
+      resetEffectState();
+      if (powerState) showSolid();
     }
   }
   // BRIGHTNESS
@@ -550,20 +716,9 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       }
     }
   }
-  // EFFECT
+  // EFFECT (BUILT-IN OR custom:<style>:<HEX1>:<HEX2>:<HEX3>)
   else if (receivedTopic == topicEffect) {
-    if (isValidEffect(message)) {
-      currentEffect = message;
-      resetEffectState();
-      if (powerState) {
-        if (currentEffect == "solid") {
-          showSolid();
-        } else {
-          strip.clear();
-          strip.show();
-        }
-      }
-    }
+    applyEffectSelection(message);
   }
   // SPEED
   else if (receivedTopic == topicSpeed) {
@@ -657,22 +812,16 @@ void setupRoutes() {
 
   server.on("/color", []() {
     if (server.hasArg("value")) {
-      String hex = server.arg("value");
-      if (hex.length() == 6) {
-        bool valid = true;
-        for (int i = 0; i < 6; i++) {
-          if (!isxdigit(hex[i])) { valid = false; break; }
-        }
-        if (valid) {
-          long number = strtol(hex.c_str(), NULL, 16);
-          red = (number >> 16) & 0xFF;
-          green = (number >> 8) & 0xFF;
-          blue = number & 0xFF;
-          currentEffect = "solid";
-          resetEffectState();
-          if (powerState) showSolid();
-          publishStatus();
-        }
+      uint8_t r, g, b;
+      if (parseHex6(server.arg("value"), r, g, b)) {
+        red = r;
+        green = g;
+        blue = b;
+        isCustomActive = false;
+        currentEffect = "solid";
+        resetEffectState();
+        if (powerState) showSolid();
+        publishStatus();
       }
     }
     sendCorsHeaders();
@@ -694,16 +843,8 @@ void setupRoutes() {
 
   server.on("/effect", []() {
     if (server.hasArg("value")) {
-      String effect = server.arg("value");
-      if (isValidEffect(effect)) {
-        currentEffect = effect;
-        resetEffectState();
-        if (powerState) {
-          if (currentEffect == "solid") showSolid();
-          else { strip.clear(); strip.show(); }
-        }
-        publishStatus();
-      }
+      applyEffectSelection(server.arg("value"));
+      publishStatus();
     }
     sendCorsHeaders();
     server.send(200, "text/plain", "Effect Changed");
@@ -773,7 +914,7 @@ void setup() {
 
   mqttClient.setServer(mqttServer, mqttPort);
   mqttClient.setCallback(mqttCallback);
-  mqttClient.setBufferSize(256);
+  mqttClient.setBufferSize(300);
 
   setupRoutes();
   reconnectMQTT();

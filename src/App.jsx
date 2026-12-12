@@ -8,6 +8,18 @@ import { createSmoothDispatcher, LedTransport } from './services/ledTransport';
 import { hexToRgb, hsvToRgb, rgbToHex, rgbToHsv } from './utils/colorMath';
 
 const STATUS_ECHO_GRACE_MS = 1600;
+const CUSTOM_STORAGE_KEY = 'lumina300_custom_transitions_v1';
+
+function loadSavedTransitions() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function App() {
   const [power, setPower] = useState(true);
@@ -15,6 +27,7 @@ export default function App() {
   const [brightness, setBrightness] = useState(50);
   const [effect, setEffect] = useState('solid');
   const [speed, setSpeed] = useState(30);
+  const [customTransitions, setCustomTransitions] = useState(loadSavedTransitions);
   const [firmwareNotice, setFirmwareNotice] = useState('');
 
   const [connStatus, setConnStatus] = useState({
@@ -214,6 +227,30 @@ export default function App() {
     [markInteraction, speedDispatcher]
   );
 
+  const handleSaveCustomTransition = useCallback((item) => {
+    setCustomTransitions((prev) => {
+      const next = [item, ...prev.filter((p) => p.payload !== item.payload)];
+      try {
+        localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleDeleteCustomTransition = useCallback((id) => {
+    setCustomTransitions((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      try {
+        localStorage.setItem(CUSTOM_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   return (
     <div className="app-shell">
       <div className="sticky-top">
@@ -275,11 +312,15 @@ export default function App() {
             brightness={brightness}
             effect={effect}
             speed={speed}
+            wheelHex={hex}
+            customTransitions={customTransitions}
             onBrightnessDrag={handleBrightnessDrag}
             onBrightnessRelease={handleBrightnessRelease}
             onEffectChange={handleEffectChange}
             onSpeedDrag={handleSpeedDrag}
             onSpeedRelease={handleSpeedRelease}
+            onSaveCustomTransition={handleSaveCustomTransition}
+            onDeleteCustomTransition={handleDeleteCustomTransition}
           />
         </section>
       </main>

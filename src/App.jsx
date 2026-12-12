@@ -11,7 +11,7 @@ const STATUS_ECHO_GRACE_MS = 1600;
 
 export default function App() {
   const [power, setPower] = useState(true);
-  const [hsv, setHsv] = useState({ h: 0, s: 100, v: 100 });
+  const [hsv, setHsv] = useState(() => rgbToHsv(255, 184, 108));
   const [brightness, setBrightness] = useState(50);
   const [effect, setEffect] = useState('solid');
   const [speed, setSpeed] = useState(30);

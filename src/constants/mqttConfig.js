@@ -1,5 +1,12 @@
 export const LED_COUNT = 300;
+export const MAX_LED_COUNT = 600;
 export const LED_PIN = 'D2';
+
+export const DEFAULT_SCENE = {
+  ledCount: 300,
+  startLed: 1,
+  endLed: 300,
+};
 
 export const MQTT_TOPICS = {
   power: 'home/led/command/power',
@@ -7,6 +14,7 @@ export const MQTT_TOPICS = {
   brightness: 'home/led/command/brightness',
   effect: 'home/led/command/effect',
   speed: 'home/led/command/speed',
+  scene: 'home/led/command/scene',
   clear: 'home/led/command/clear',
   status: 'home/led/status',
 };

@@ -308,6 +308,13 @@ export class LedTransport {
     this.publishCommand(MQTT_TOPICS.speed, String(Math.round(ms)));
   }
 
+  sendScene({ ledCount, startLed, endLed }) {
+    this.publishCommand(
+      MQTT_TOPICS.scene,
+      `${Math.round(ledCount)}:${Math.round(startLed)}:${Math.round(endLed)}`
+    );
+  }
+
   sendClear() {
     this.publishCommand(MQTT_TOPICS.clear, '1');
   }

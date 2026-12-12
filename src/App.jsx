@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Power } from 'lucide-react';
 import ControlDeck from './components/ControlDeck';
+import LedScenePanel from './components/LedScenePanel';
 import RealisticLedStrip from './components/RealisticLedStrip';
 import SmoothColorPalette from './components/SmoothColorPalette';
-import { DEFAULT_CONNECTION } from './constants/mqttConfig';
+import { DEFAULT_CONNECTION, DEFAULT_SCENE, MAX_LED_COUNT } from './constants/mqttConfig';
 import { createSmoothDispatcher, LedTransport } from './services/ledTransport';
-import { hexToRgb, hsvToRgb, rgbToHex, rgbToHsv } from './utils/colorMath';
+import { clamp, hexToRgb, hsvToRgb, rgbToHex, rgbToHsv } from './utils/colorMath';
 
 const STATUS_ECHO_GRACE_MS = 1600;
 const CUSTOM_STORAGE_KEY = 'lumina300_custom_transitions_v1';
@@ -27,6 +28,7 @@ export default function App() {
   const [brightness, setBrightness] = useState(50);
   const [effect, setEffect] = useState('solid');
   const [speed, setSpeed] = useState(30);
+  const [scene, setScene] = useState(DEFAULT_SCENE);
   const [customTransitions, setCustomTransitions] = useState(loadSavedTransitions);
   const [firmwareNotice, setFirmwareNotice] = useState('');
 
@@ -44,6 +46,7 @@ export default function App() {
   const colorDispatcher = useMemo(() => createSmoothDispatcher(90), []);
   const brightnessDispatcher = useMemo(() => createSmoothDispatcher(90), []);
   const speedDispatcher = useMemo(() => createSmoothDispatcher(90), []);
+  const sceneDispatcher = useMemo(() => createSmoothDispatcher(120), []);
 
   const rgb = useMemo(() => hsvToRgb(hsv.h, hsv.s, hsv.v), [hsv]);
   const hex = useMemo(() => rgbToHex(rgb.r, rgb.g, rgb.b), [rgb]);
@@ -54,14 +57,13 @@ export default function App() {
   }, []);
 
   const applyRemoteStatus = useCallback((data) => {
-    // Prevent delayed MQTT status echoes from fighting active user drags
     const pending = pendingEffectRef.current;
     const recentlySentEffect = pending.id && Date.now() - pending.at < 2500;
 
     if (recentlySentEffect && typeof data.effect === 'string') {
       if (data.effect !== pending.id) {
         setFirmwareNotice(
-          `Hardware kept "${data.effect}" instead of "${pending.id}". Flash the updated firmware/esp8266_led_controller.ino to enable all 25 transitions.`
+          `Hardware kept "${data.effect}" instead of "${pending.id}". Flash the updated firmware/esp8266_led_controller.ino for custom transitions and parameterized LED scenes.`
         );
         pendingEffectRef.current = { id: null, at: 0 };
         setEffect(data.effect);
@@ -82,6 +84,13 @@ export default function App() {
     if (typeof data.brightness === 'number') setBrightness(data.brightness);
     if (typeof data.speed === 'number') setSpeed(data.speed);
     if (typeof data.effect === 'string') setEffect(data.effect);
+
+    if (typeof data.ledCount === 'number') {
+      const c = clamp(data.ledCount, 1, MAX_LED_COUNT);
+      const s = clamp(data.startLed ?? 1, 1, c);
+      const e = clamp(data.endLed ?? c, s, c);
+      setScene({ ledCount: c, startLed: s, endLed: e });
+    }
 
     if (
       typeof data.red === 'number' &&
@@ -113,9 +122,10 @@ export default function App() {
       colorDispatcher.cancel();
       brightnessDispatcher.cancel();
       speedDispatcher.cancel();
+      sceneDispatcher.cancel();
       transport.disconnect();
     };
-  }, [applyRemoteStatus, brightnessDispatcher, colorDispatcher, speedDispatcher]);
+  }, [applyRemoteStatus, brightnessDispatcher, colorDispatcher, sceneDispatcher, speedDispatcher]);
 
   const handleColorDrag = useCallback(
     (nextHsv) => {
@@ -227,6 +237,17 @@ export default function App() {
     [markInteraction, speedDispatcher]
   );
 
+  const handleSceneCommit = useCallback(
+    (nextScene) => {
+      markInteraction(false);
+      setScene(nextScene);
+      sceneDispatcher.send(() => {
+        transportRef.current?.sendScene(nextScene);
+      }, true);
+    },
+    [markInteraction, sceneDispatcher]
+  );
+
   const handleSaveCustomTransition = useCallback((item) => {
     setCustomTransitions((prev) => {
       const next = [item, ...prev.filter((p) => p.payload !== item.payload)];
@@ -283,6 +304,9 @@ export default function App() {
           brightness={brightness}
           effect={effect}
           speed={speed}
+          ledCount={scene.ledCount}
+          startLed={scene.startLed}
+          endLed={scene.endLed}
         />
       </div>
 
@@ -323,6 +347,12 @@ export default function App() {
             onDeleteCustomTransition={handleDeleteCustomTransition}
           />
         </section>
+
+        <LedScenePanel
+          scene={scene}
+          onSceneChange={setScene}
+          onSceneCommit={handleSceneCommit}
+        />
       </main>
     </div>
   );

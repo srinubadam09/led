@@ -4,6 +4,7 @@ A responsive React + Vite controller for a 300-LED WS2812B strip driven by an ES
 
 ## Features
 - **Round HSV Color Wheel** + 10 quick presets (including **Gold** and **Warm White**) with smooth throttled MQTT publishing
+- **Parameterized LED Scene & Count:** Configure total strip length (`1–600` LEDs) and active LED range (`Start LED`–`End LED`) live without re-flashing (`home/led/command/scene`).
 - **25 Built-in Transitions + Custom Transition Builder (`+ Custom`):** Users can pick any motion style (`wave`, `gradient`, `chase`, `sparkle`, `pulse`, `comet`) and any 3 colors directly in the web app, save them locally, and run them on the ESP8266 without re-flashing (`custom:<style>:<HEX1>:<HEX2>:<HEX3>`).
 - **Master Power (`ON`/`OFF`)**, **Brightness (`0–100%`)**, and **Transition Speed (`5–200 ms`)**
 - **Realistic 300-LED Strip Visualizer** & mobile-responsive layout

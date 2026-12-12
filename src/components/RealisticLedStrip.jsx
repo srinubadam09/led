@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { LED_COUNT } from '../constants/mqttConfig';
+import { MAX_LED_COUNT } from '../constants/mqttConfig';
 import { hexToRgb, neoPixelHue16ToRgb } from '../utils/colorMath';
 
 function parseCustomEffect(effect) {
@@ -105,10 +105,35 @@ export default function RealisticLedStrip({
   brightness,
   effect,
   speed,
+  ledCount = 300,
+  startLed = 1,
+  endLed = 300,
 }) {
   const canvasRef = useRef(null);
-  const propsRef = useRef({ power, red, green, blue, brightness, effect, speed });
-  propsRef.current = { power, red, green, blue, brightness, effect, speed };
+  const propsRef = useRef({
+    power,
+    red,
+    green,
+    blue,
+    brightness,
+    effect,
+    speed,
+    ledCount,
+    startLed,
+    endLed,
+  });
+  propsRef.current = {
+    power,
+    red,
+    green,
+    blue,
+    brightness,
+    effect,
+    speed,
+    ledCount,
+    startLed,
+    endLed,
+  };
 
   const simRef = useRef({
     position: 0,
@@ -118,17 +143,20 @@ export default function RealisticLedStrip({
     lastStepAt: 0,
     needsInit: true,
     lastEffect: effect,
-    bufR: new Float32Array(LED_COUNT),
-    bufG: new Float32Array(LED_COUNT),
-    bufB: new Float32Array(LED_COUNT),
-    heat: new Uint8Array(LED_COUNT),
+    lastActiveLen: Math.max(1, endLed - startLed + 1),
+    bufR: new Float32Array(MAX_LED_COUNT),
+    bufG: new Float32Array(MAX_LED_COUNT),
+    bufB: new Float32Array(MAX_LED_COUNT),
+    heat: new Uint8Array(MAX_LED_COUNT),
     fwCooldown: 0,
   });
 
   useEffect(() => {
     const s = simRef.current;
-    if (s.lastEffect !== effect) {
+    const len = Math.max(1, endLed - startLed + 1);
+    if (s.lastEffect !== effect || s.lastActiveLen !== len) {
       s.lastEffect = effect;
+      s.lastActiveLen = len;
       s.position = 0;
       s.dir = 1;
       s.rainbowHue = 0;
@@ -141,38 +169,39 @@ export default function RealisticLedStrip({
       s.heat.fill(0);
       s.fwCooldown = 0;
     }
-  }, [effect]);
+  }, [effect, startLed, endLed]);
 
-  // Persistent 60 FPS loop — never torn down while dragging color/brightness/speed
+  // Persistent 60 FPS loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d', { alpha: true });
-    const ledsR = new Uint8Array(LED_COUNT);
-    const ledsG = new Uint8Array(LED_COUNT);
-    const ledsB = new Uint8Array(LED_COUNT);
+    const ledsR = new Uint8Array(MAX_LED_COUNT);
+    const ledsG = new Uint8Array(MAX_LED_COUNT);
+    const ledsB = new Uint8Array(MAX_LED_COUNT);
     let rafId = 0;
 
-    const fadeBuf = (factor) => {
+    const fadeBuf = (factor, len) => {
       const s = simRef.current;
-      for (let i = 0; i < LED_COUNT; i++) {
+      for (let i = 0; i < len; i++) {
         s.bufR[i] *= factor;
         s.bufG[i] *= factor;
         s.bufB[i] *= factor;
       }
     };
 
-    const advanceOneStep = (p) => {
+    const advanceOneStep = (p, len) => {
       const s = simRef.current;
       const { red: r, green: g, blue: b, effect: fx } = p;
       s.step = (s.step + 1) % 65536;
+      if (s.position >= len) s.position = 0;
 
       const custom = parseCustomEffect(fx);
       if (custom) {
         const { style, c1, c2, c3 } = custom;
         if (style === 'wave') {
           const t = s.step * 0.09;
-          for (let i = 0; i < LED_COUNT; i++) {
+          for (let i = 0; i < len; i++) {
             const w1 = (Math.sin(i * 0.055 + t) + 1) * 0.5;
             const w2 = (Math.sin(i * 0.03 - t * 0.8) + 1) * 0.5;
             const crest = Math.pow(w1 * w2, 2);
@@ -184,8 +213,8 @@ export default function RealisticLedStrip({
           }
         } else if (style === 'gradient') {
           const shift = s.step * 0.018;
-          for (let i = 0; i < LED_COUNT; i++) {
-            const pos = (((i * 3) / LED_COUNT + shift) % 3 + 3) % 3;
+          for (let i = 0; i < len; i++) {
+            const pos = (((i * 3) / len + shift) % 3 + 3) % 3;
             const seg = Math.floor(pos);
             const frac = pos - seg;
             const col =
@@ -201,7 +230,7 @@ export default function RealisticLedStrip({
         } else if (style === 'chase') {
           const offset = s.step % 3;
           const palette = [c1, c2, c3];
-          for (let i = 0; i < LED_COUNT; i++) {
+          for (let i = 0; i < len; i++) {
             if ((i + offset) % 3 === 0) {
               const col = palette[Math.floor(i / 3) % 3];
               s.bufR[i] = col.r;
@@ -214,10 +243,11 @@ export default function RealisticLedStrip({
             }
           }
         } else if (style === 'sparkle') {
-          fadeBuf(0.89);
+          fadeBuf(0.89, len);
           const palette = [c1, c2, c3];
-          for (let k = 0; k < 5; k++) {
-            const idx = Math.floor(Math.random() * LED_COUNT);
+          const count = Math.max(1, Math.min(5, Math.ceil(len / 50)));
+          for (let k = 0; k < count; k++) {
+            const idx = Math.floor(Math.random() * len);
             const col = palette[Math.floor(Math.random() * 3)];
             s.bufR[idx] = col.r;
             s.bufG[idx] = col.g;
@@ -231,57 +261,64 @@ export default function RealisticLedStrip({
           const col = palette[cycle];
           const tri = phase < 128 ? phase * 2 : (255 - phase) * 2;
           const level = Math.max(0.06, Math.pow(tri / 255, 1.8));
-          for (let i = 0; i < LED_COUNT; i++) {
+          for (let i = 0; i < len; i++) {
             s.bufR[i] = col.r * level;
             s.bufG[i] = col.g * level;
             s.bufB[i] = col.b * level;
           }
         } else if (style === 'comet') {
-          fadeBuf(0.86);
-          for (let k = 0; k < 4; k++) {
-            const idx = (s.position + k) % LED_COUNT;
+          fadeBuf(0.86, len);
+          const stepSz = len < 40 ? 1 : 2;
+          for (let k = 0; k < Math.min(4, len); k++) {
+            const idx = (s.position + k) % len;
             const col = k >= 2 ? c3 : k === 1 ? c2 : c1;
             s.bufR[idx] = col.r;
             s.bufG[idx] = col.g;
             s.bufB[idx] = col.b;
           }
-          s.position = (s.position + 2) % LED_COUNT;
+          s.position = (s.position + stepSz) % len;
         }
         return;
       }
 
       if (fx === 'running') {
-        s.bufR.fill(0); s.bufG.fill(0); s.bufB.fill(0);
-        for (let k = 0; k < 2; k++) {
-          const idx = (s.position + k) % LED_COUNT;
+        s.bufR.fill(0, 0, len);
+        s.bufG.fill(0, 0, len);
+        s.bufB.fill(0, 0, len);
+        for (let k = 0; k < Math.min(2, len); k++) {
+          const idx = (s.position + k) % len;
           s.bufR[idx] = r; s.bufG[idx] = g; s.bufB[idx] = b;
         }
-        s.position = (s.position + 1) % LED_COUNT;
+        s.position = (s.position + 1) % len;
       } else if (fx === 'wipe') {
         if (s.position === 0) {
-          s.bufR.fill(0); s.bufG.fill(0); s.bufB.fill(0);
+          s.bufR.fill(0, 0, len);
+          s.bufG.fill(0, 0, len);
+          s.bufB.fill(0, 0, len);
         }
         s.bufR[s.position] = r; s.bufG[s.position] = g; s.bufB[s.position] = b;
-        s.position = (s.position + 1) % LED_COUNT;
+        s.position = (s.position + 1) % len;
       } else if (fx === 'reverse_wipe') {
         if (s.position === 0) {
-          s.bufR.fill(0); s.bufG.fill(0); s.bufB.fill(0);
+          s.bufR.fill(0, 0, len);
+          s.bufG.fill(0, 0, len);
+          s.bufB.fill(0, 0, len);
         }
-        const idx = LED_COUNT - 1 - s.position;
+        const idx = len - 1 - s.position;
         s.bufR[idx] = r; s.bufG[idx] = g; s.bufB[idx] = b;
-        s.position = (s.position + 1) % LED_COUNT;
+        s.position = (s.position + 1) % len;
       } else if (fx === 'breathing') {
         const phase = (s.step * 4) % 256;
         const tri = phase < 128 ? phase * 2 : (255 - phase) * 2;
         const level = Math.max(0.06, Math.pow(tri / 255, 1.8));
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           s.bufR[i] = r * level;
           s.bufG[i] = g * level;
           s.bufB[i] = b * level;
         }
       } else if (fx === 'theater_chase') {
         const offset = s.step % 3;
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           if ((i + offset) % 3 === 0) {
             s.bufR[i] = r; s.bufG[i] = g; s.bufB[i] = b;
           } else {
@@ -289,56 +326,59 @@ export default function RealisticLedStrip({
           }
         }
       } else if (fx === 'knight_rider') {
-        fadeBuf(0.76);
+        fadeBuf(0.76, len);
         for (let k = -3; k <= 3; k++) {
           const idx = s.position + k;
-          if (idx >= 0 && idx < LED_COUNT) {
+          if (idx >= 0 && idx < len) {
             const att = k === 0 ? 1 : Math.max(0.2, 1 - Math.abs(k) * 0.25);
             s.bufR[idx] = Math.max(s.bufR[idx], r * att);
             s.bufG[idx] = Math.max(s.bufG[idx], g * att);
             s.bufB[idx] = Math.max(s.bufB[idx], b * att);
           }
         }
-        s.position += s.dir * 2;
-        if (s.position >= LED_COUNT - 1) {
-          s.position = LED_COUNT - 1;
+        const stepSz = len < 40 ? 1 : 2;
+        s.position += s.dir * stepSz;
+        if (s.position >= len - 1) {
+          s.position = len - 1;
           s.dir = -1;
         } else if (s.position <= 0) {
           s.position = 0;
           s.dir = 1;
         }
       } else if (fx === 'comet') {
-        fadeBuf(0.86);
-        for (let k = 0; k < 4; k++) {
-          const idx = (s.position + k) % LED_COUNT;
+        fadeBuf(0.86, len);
+        const stepSz = len < 40 ? 1 : 2;
+        for (let k = 0; k < Math.min(4, len); k++) {
+          const idx = (s.position + k) % len;
           s.bufR[idx] = r; s.bufG[idx] = g; s.bufB[idx] = b;
         }
-        s.position = (s.position + 2) % LED_COUNT;
+        s.position = (s.position + stepSz) % len;
       } else if (fx === 'meteor') {
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           if (Math.random() > 0.38) {
             s.bufR[i] *= 0.72; s.bufG[i] *= 0.72; s.bufB[i] *= 0.72;
           }
         }
         for (let k = 0; k < 6; k++) {
           const idx = s.position - k;
-          if (idx >= 0 && idx < LED_COUNT) {
+          if (idx >= 0 && idx < len) {
             s.bufR[idx] = r; s.bufG[idx] = g; s.bufB[idx] = b;
           }
         }
-        s.position = (s.position + 2) % (LED_COUNT + 40);
+        const stepSz = len < 40 ? 1 : 2;
+        s.position = (s.position + stepSz) % (len + 30);
       } else if (fx === 'rainbow') {
-        for (let i = 0; i < LED_COUNT; i++) {
-          const hue = (s.rainbowHue + Math.floor((i * 65536) / LED_COUNT)) % 65536;
+        for (let i = 0; i < len; i++) {
+          const hue = (s.rainbowHue + Math.floor((i * 65536) / len)) % 65536;
           const c = neoPixelHue16ToRgb(hue);
           s.bufR[i] = c.r; s.bufG[i] = c.g; s.bufB[i] = c.b;
         }
         s.rainbowHue = (s.rainbowHue + 256) % 65536;
       } else if (fx === 'rainbow_chase') {
         const offset = s.step % 3;
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           if ((i + offset) % 3 === 0) {
-            const hue = (s.rainbowHue + Math.floor((i * 65536) / LED_COUNT)) % 65536;
+            const hue = (s.rainbowHue + Math.floor((i * 65536) / len)) % 65536;
             const c = neoPixelHue16ToRgb(hue);
             s.bufR[i] = c.r; s.bufG[i] = c.g; s.bufB[i] = c.b;
           } else {
@@ -348,7 +388,7 @@ export default function RealisticLedStrip({
         s.rainbowHue = (s.rainbowHue + 512) % 65536;
       } else if (fx === 'aurora') {
         const t = s.step * 0.08;
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           const w1 = (Math.sin(i * 0.045 + t) + 1) * 0.5;
           const w2 = (Math.sin(i * 0.025 - t * 0.7) + 1) * 0.5;
           const w3 = (Math.sin(i * 0.07 + t * 1.3) + 1) * 0.5;
@@ -359,7 +399,7 @@ export default function RealisticLedStrip({
       } else if (WAVE_PALETTES[fx]) {
         const pal = WAVE_PALETTES[fx];
         const t = s.step * 0.09;
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           const w1 = (Math.sin(i * 0.055 + t) + 1) * 0.5;
           const w2 = (Math.sin(i * 0.03 - t * 0.8) + 1) * 0.5;
           const crest = Math.pow(w1 * w2, 2);
@@ -369,7 +409,7 @@ export default function RealisticLedStrip({
         }
       } else if (fx === 'plasma') {
         const t = s.step * 0.07;
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           const v =
             Math.sin(i * 0.04 + t) +
             Math.sin(i * 0.025 - t * 1.2) +
@@ -379,37 +419,42 @@ export default function RealisticLedStrip({
           s.bufR[i] = c.r; s.bufG[i] = c.g; s.bufB[i] = c.b;
         }
       } else if (fx === 'fire') {
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           const cool = Math.floor(Math.random() * 18);
           s.heat[i] = s.heat[i] > cool ? s.heat[i] - cool : 0;
         }
-        for (let k = LED_COUNT - 1; k >= 2; k--) {
-          s.heat[k] = Math.floor((s.heat[k - 1] + s.heat[k - 2] + s.heat[k - 2]) / 3);
+        if (len >= 3) {
+          for (let k = len - 1; k >= 2; k--) {
+            s.heat[k] = Math.floor((s.heat[k - 1] + s.heat[k - 2] + s.heat[k - 2]) / 3);
+          }
         }
+        const sparkZone = Math.min(14, len);
         for (let j = 0; j < 4; j++) {
           if (Math.random() < 0.65) {
-            const y = Math.floor(Math.random() * 14);
+            const y = Math.floor(Math.random() * sparkZone);
             s.heat[y] = Math.min(255, s.heat[y] + 150 + Math.floor(Math.random() * 105));
           }
         }
-        for (let i = 0; i < LED_COUNT; i++) {
+        for (let i = 0; i < len; i++) {
           const c = heatColor(s.heat[i]);
           s.bufR[i] = c.r; s.bufG[i] = c.g; s.bufB[i] = c.b;
         }
       } else if (fx === 'twinkle') {
-        fadeBuf(0.89);
-        for (let k = 0; k < 4; k++) {
-          const idx = Math.floor(Math.random() * LED_COUNT);
+        fadeBuf(0.89, len);
+        const count = Math.max(1, Math.min(4, Math.ceil(len / 50)));
+        for (let k = 0; k < count; k++) {
+          const idx = Math.floor(Math.random() * len);
           s.bufR[idx] = r; s.bufG[idx] = g; s.bufB[idx] = b;
         }
       } else if (fx === 'fireworks') {
-        fadeBuf(0.84);
+        fadeBuf(0.84, len);
         if (s.fwCooldown <= 0) {
-          const center = 20 + Math.floor(Math.random() * (LED_COUNT - 40));
+          const center =
+            len > 40 ? 20 + Math.floor(Math.random() * (len - 40)) : Math.floor(Math.random() * len);
           const c = neoPixelHue16ToRgb(Math.floor(Math.random() * 65536));
           for (let k = -12; k <= 12; k++) {
-            if (Math.random() > 0.35) {
-              const idx = center + k;
+            const idx = center + k;
+            if (idx >= 0 && idx < len && Math.random() > 0.35) {
               const falloff = 1 - Math.abs(k) / 14;
               s.bufR[idx] = Math.min(255, s.bufR[idx] + c.r * falloff);
               s.bufG[idx] = Math.min(255, s.bufG[idx] + c.g * falloff);
@@ -439,17 +484,22 @@ export default function RealisticLedStrip({
       const h = canvas.height;
       const s = simRef.current;
 
+      const totalLeds = Math.max(1, Math.min(MAX_LED_COUNT, p.ledCount || 300));
+      const startIdx = Math.max(0, Math.min(totalLeds - 1, (p.startLed || 1) - 1));
+      const endIdx = Math.max(startIdx, Math.min(totalLeds - 1, (p.endLed || totalLeds) - 1));
+      const activeLen = endIdx - startIdx + 1;
+
       if (p.power && p.effect !== 'solid') {
         if (s.needsInit) {
           s.needsInit = false;
           s.lastStepAt = now;
-          advanceOneStep(p);
+          advanceOneStep(p, activeLen);
         } else {
           const elapsed = now - s.lastStepAt;
           if (elapsed >= p.speed) {
             const steps = Math.min(5, Math.floor(elapsed / Math.max(5, p.speed)));
             s.lastStepAt = now;
-            for (let k = 0; k < steps; k++) advanceOneStep(p);
+            for (let k = 0; k < steps; k++) advanceOneStep(p, activeLen);
           }
         }
       }
@@ -460,22 +510,23 @@ export default function RealisticLedStrip({
           : Math.pow(p.brightness / 100, 0.55)
         : 0;
 
-      for (let i = 0; i < LED_COUNT; i++) {
-        if (!p.power || visualScale <= 0.001) {
+      for (let i = 0; i < totalLeds; i++) {
+        if (!p.power || visualScale <= 0.001 || i < startIdx || i > endIdx) {
           ledsR[i] = 0; ledsG[i] = 0; ledsB[i] = 0;
         } else if (p.effect === 'solid') {
           ledsR[i] = Math.min(255, (p.red * visualScale) | 0);
           ledsG[i] = Math.min(255, (p.green * visualScale) | 0);
           ledsB[i] = Math.min(255, (p.blue * visualScale) | 0);
         } else {
-          ledsR[i] = Math.min(255, (s.bufR[i] * visualScale) | 0);
-          ledsG[i] = Math.min(255, (s.bufG[i] * visualScale) | 0);
-          ledsB[i] = Math.min(255, (s.bufB[i] * visualScale) | 0);
+          const k = i - startIdx;
+          ledsR[i] = Math.min(255, (s.bufR[k] * visualScale) | 0);
+          ledsG[i] = Math.min(255, (s.bufG[k] * visualScale) | 0);
+          ledsB[i] = Math.min(255, (s.bufB[k] * visualScale) | 0);
         }
       }
 
       ctx.clearRect(0, 0, w, h);
-      drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, p.power);
+      drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds, p.power);
       rafId = requestAnimationFrame(renderFrame);
     };
 
@@ -513,27 +564,30 @@ export default function RealisticLedStrip({
             : 'OFF'}
         </span>
         <span>·</span>
+        <span>
+          {startLed}–{endLed}/{ledCount}
+        </span>
+        <span>·</span>
         <span>{brightness}%</span>
       </div>
     </section>
   );
 }
 
-function drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, power) {
+function drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds, power) {
   const padX = 16 * dpr;
   const barW = w - padX * 2;
   const barH = Math.min(26 * dpr, h * 0.28);
   const barY = h * 0.5 - barH / 2;
 
-  // Lightweight 15-zone wall-bloom without allocating 75 radial gradients per frame
   if (power) {
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    const zones = 15;
+    const zones = Math.min(15, totalLeds);
     const zoneW = barW / zones;
-    const step = LED_COUNT / zones;
+    const step = totalLeds / zones;
     for (let z = 0; z < zones; z++) {
-      const idx = Math.floor((z + 0.5) * step);
+      const idx = Math.min(totalLeds - 1, Math.floor((z + 0.5) * step));
       const r = ledsR[idx];
       const g = ledsG[idx];
       const b = ledsB[idx];
@@ -563,8 +617,8 @@ function drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, power) {
   roundRect(ctx, padX, barY, barW, barH, 4 * dpr);
   ctx.clip();
 
-  const diodeW = barW / LED_COUNT;
-  for (let i = 0; i < LED_COUNT; i++) {
+  const diodeW = barW / totalLeds;
+  for (let i = 0; i < totalLeds; i++) {
     const r = ledsR[i];
     const g = ledsG[i];
     const b = ledsB[i];
@@ -575,7 +629,6 @@ function drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, power) {
     }
   }
 
-  // Subtle diffuser specular sheen
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   ctx.fillRect(padX, barY, barW, barH * 0.25);
   ctx.restore();

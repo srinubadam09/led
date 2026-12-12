@@ -31,18 +31,23 @@ const char* topicColor = "home/led/command/color";
 const char* topicBrightness = "home/led/command/brightness";
 const char* topicEffect = "home/led/command/effect";
 const char* topicSpeed = "home/led/command/speed";
+const char* topicScene = "home/led/command/scene";
 const char* topicClear = "home/led/command/clear";
 const char* topicStatus = "home/led/status";
 
 // =================================================
-// 3. LED CONFIGURATION
+// 3. LED CONFIGURATION (PARAMETERIZED SCENE)
 // =================================================
 
 #define LED_PIN D2
-#define LED_COUNT 300
+#define MAX_LED_COUNT 600
+
+uint16_t ledCount = 300;
+uint16_t startLed = 1;
+uint16_t endLed = 300;
 
 Adafruit_NeoPixel strip(
-  LED_COUNT,
+  300,
   LED_PIN,
   NEO_GRB + NEO_KHZ800
 );
@@ -78,15 +83,23 @@ uint8_t customC[3][3] = {
   {0, 240, 255}
 };
 
-// Unscaled RGB buffer for smooth fades/trails without brightness quantization
-uint8_t bufR[LED_COUNT];
-uint8_t bufG[LED_COUNT];
-uint8_t bufB[LED_COUNT];
-uint8_t fireHeat[LED_COUNT];
+// Unscaled RGB buffer for smooth fades/trails up to MAX_LED_COUNT
+uint8_t bufR[MAX_LED_COUNT];
+uint8_t bufG[MAX_LED_COUNT];
+uint8_t bufB[MAX_LED_COUNT];
+uint8_t fireHeat[MAX_LED_COUNT];
 
 // =================================================
-// 5. LED HELPER FUNCTIONS
+// 5. LED SCENE & HELPER FUNCTIONS
 // =================================================
+
+uint16_t activeStartIdx() {
+  return (startLed >= 1) ? (startLed - 1) : 0;
+}
+
+uint16_t activeLength() {
+  return (endLed >= startLed) ? (endLed - startLed + 1) : 1;
+}
 
 void applyBrightness() {
   uint8_t actualBrightness = map(brightnessPercent, 0, 100, 0, 255);
@@ -94,31 +107,52 @@ void applyBrightness() {
 }
 
 void clearBuffers() {
-  memset(bufR, 0, LED_COUNT);
-  memset(bufG, 0, LED_COUNT);
-  memset(bufB, 0, LED_COUNT);
-  memset(fireHeat, 0, LED_COUNT);
+  memset(bufR, 0, MAX_LED_COUNT);
+  memset(bufG, 0, MAX_LED_COUNT);
+  memset(bufB, 0, MAX_LED_COUNT);
+  memset(fireHeat, 0, MAX_LED_COUNT);
+}
+
+void setActivePixel(uint16_t k, uint32_t color) {
+  strip.setPixelColor(activeStartIdx() + k, color);
+}
+
+void clearInactivePixels() {
+  uint16_t sIdx = activeStartIdx();
+  uint16_t eIdx = sIdx + activeLength();
+  for (uint16_t i = 0; i < sIdx; i++) {
+    strip.setPixelColor(i, 0);
+  }
+  for (uint16_t i = eIdx; i < ledCount; i++) {
+    strip.setPixelColor(i, 0);
+  }
 }
 
 void flushBuffer() {
-  for (uint16_t i = 0; i < LED_COUNT; i++) {
-    strip.setPixelColor(i, strip.Color(bufR[i], bufG[i], bufB[i]));
+  uint16_t len = activeLength();
+  uint16_t sIdx = activeStartIdx();
+  clearInactivePixels();
+  for (uint16_t k = 0; k < len; k++) {
+    strip.setPixelColor(sIdx + k, strip.Color(bufR[k], bufG[k], bufB[k]));
   }
   strip.show();
 }
 
 void fadeBuffers(uint8_t scale256) {
-  for (uint16_t i = 0; i < LED_COUNT; i++) {
-    bufR[i] = ((uint16_t)bufR[i] * scale256) >> 8;
-    bufG[i] = ((uint16_t)bufG[i] * scale256) >> 8;
-    bufB[i] = ((uint16_t)bufB[i] * scale256) >> 8;
+  uint16_t len = activeLength();
+  for (uint16_t k = 0; k < len; k++) {
+    bufR[k] = ((uint16_t)bufR[k] * scale256) >> 8;
+    bufG[k] = ((uint16_t)bufG[k] * scale256) >> 8;
+    bufB[k] = ((uint16_t)bufB[k] * scale256) >> 8;
   }
 }
 
 void showSolid() {
   applyBrightness();
-  uint32_t color = strip.Color(red, green, blue);
-  strip.fill(color, 0, LED_COUNT);
+  strip.clear();
+  uint16_t len = activeLength();
+  uint16_t sIdx = activeStartIdx();
+  strip.fill(strip.Color(red, green, blue), sIdx, len);
   strip.show();
 }
 
@@ -136,6 +170,47 @@ void resetEffectState() {
   fwCooldown = 0;
   previousMillis = millis();
   clearBuffers();
+}
+
+void applySceneParams(int newCount, int newStart, int newEnd) {
+  uint16_t prevCount = ledCount;
+  ledCount = constrain(newCount, 1, MAX_LED_COUNT);
+  startLed = constrain(newStart, 1, (int)ledCount);
+  endLed = constrain(newEnd, (int)startLed, (int)ledCount);
+
+  if (ledCount != prevCount) {
+    // Clear existing pixels before resizing strip length
+    strip.clear();
+    strip.show();
+    strip.updateLength(ledCount);
+    applyBrightness();
+  }
+
+  resetEffectState();
+  if (powerState) {
+    if (currentEffect == "solid") {
+      showSolid();
+    } else {
+      strip.clear();
+      strip.show();
+    }
+  } else {
+    clearStrip();
+  }
+}
+
+bool parseScenePayload(const String& payload) {
+  int p1 = payload.indexOf(':');
+  int p2 = (p1 > 0) ? payload.indexOf(':', p1 + 1) : -1;
+  if (p1 < 0 || p2 < 0) return false;
+
+  int c = payload.substring(0, p1).toInt();
+  int s = payload.substring(p1 + 1, p2).toInt();
+  int e = payload.substring(p2 + 1).toInt();
+  if (c <= 0) return false;
+
+  applySceneParams(c, s, e);
+  return true;
 }
 
 bool parseHex6(const String& hex, uint8_t& r, uint8_t& g, uint8_t& b) {
@@ -231,10 +306,12 @@ void renderWavePalette(
   uint8_t rW2, uint8_t gW2, uint8_t bW2,
   uint8_t rCrest, uint8_t gCrest, uint8_t bCrest
 ) {
+  uint16_t len = activeLength();
+  clearInactivePixels();
   float t = effectStep * 0.09f;
-  for (uint16_t i = 0; i < LED_COUNT; i++) {
-    float w1 = (sinf(i * 0.055f + t) + 1.0f) * 0.5f;
-    float w2 = (sinf(i * 0.030f - t * 0.8f) + 1.0f) * 0.5f;
+  for (uint16_t k = 0; k < len; k++) {
+    float w1 = (sinf(k * 0.055f + t) + 1.0f) * 0.5f;
+    float w2 = (sinf(k * 0.030f - t * 0.8f) + 1.0f) * 0.5f;
     float crest = w1 * w2;
     crest = crest * crest;
 
@@ -242,8 +319,8 @@ void renderWavePalette(
     int g = (int)(gBase + w1 * gW1 + w2 * gW2 + crest * gCrest);
     int b = (int)(bBase + w1 * bW1 + w2 * bW2 + crest * bCrest);
 
-    strip.setPixelColor(
-      i,
+    setActivePixel(
+      k,
       strip.Color(
         (uint8_t)constrain(r, 0, 255),
         (uint8_t)constrain(g, 0, 255),
@@ -255,11 +332,14 @@ void renderWavePalette(
 }
 
 void renderCustomEffect() {
+  uint16_t len = activeLength();
+
   if (customStyle == "wave") {
+    clearInactivePixels();
     float t = effectStep * 0.09f;
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      float w1 = (sinf(i * 0.055f + t) + 1.0f) * 0.5f;
-      float w2 = (sinf(i * 0.030f - t * 0.8f) + 1.0f) * 0.5f;
+    for (uint16_t k = 0; k < len; k++) {
+      float w1 = (sinf(k * 0.055f + t) + 1.0f) * 0.5f;
+      float w2 = (sinf(k * 0.030f - t * 0.8f) + 1.0f) * 0.5f;
       float crest = w1 * w2;
       crest = crest * crest;
       float mix = (w1 + (1.0f - w2)) * 0.5f;
@@ -272,14 +352,15 @@ void renderCustomEffect() {
       uint8_t r = (uint8_t)constrain((int)(baseR * depth + customC[2][0] * crest * 0.9f), 0, 255);
       uint8_t g = (uint8_t)constrain((int)(baseG * depth + customC[2][1] * crest * 0.9f), 0, 255);
       uint8_t b = (uint8_t)constrain((int)(baseB * depth + customC[2][2] * crest * 0.9f), 0, 255);
-      strip.setPixelColor(i, strip.Color(r, g, b));
+      setActivePixel(k, strip.Color(r, g, b));
     }
     strip.show();
   }
   else if (customStyle == "gradient") {
+    clearInactivePixels();
     float shift = effectStep * 0.018f;
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      float pos = fmodf(((float)i * 3.0f / LED_COUNT) + shift, 3.0f);
+    for (uint16_t k = 0; k < len; k++) {
+      float pos = fmodf(((float)k * 3.0f / len) + shift, 3.0f);
       if (pos < 0) pos += 3.0f;
       uint8_t seg = (uint8_t)pos;
       float frac = pos - seg;
@@ -288,26 +369,28 @@ void renderCustomEffect() {
       uint8_t r = (uint8_t)(customC[seg][0] + (customC[nextSeg][0] - customC[seg][0]) * frac);
       uint8_t g = (uint8_t)(customC[seg][1] + (customC[nextSeg][1] - customC[seg][1]) * frac);
       uint8_t b = (uint8_t)(customC[seg][2] + (customC[nextSeg][2] - customC[seg][2]) * frac);
-      strip.setPixelColor(i, strip.Color(r, g, b));
+      setActivePixel(k, strip.Color(r, g, b));
     }
     strip.show();
   }
   else if (customStyle == "chase") {
+    clearInactivePixels();
     uint8_t offset = effectStep % 3;
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      if ((i + offset) % 3 == 0) {
-        uint8_t cIdx = (i / 3) % 3;
-        strip.setPixelColor(i, strip.Color(customC[cIdx][0], customC[cIdx][1], customC[cIdx][2]));
+    for (uint16_t k = 0; k < len; k++) {
+      if ((k + offset) % 3 == 0) {
+        uint8_t cIdx = (k / 3) % 3;
+        setActivePixel(k, strip.Color(customC[cIdx][0], customC[cIdx][1], customC[cIdx][2]));
       } else {
-        strip.setPixelColor(i, 0);
+        setActivePixel(k, 0);
       }
     }
     strip.show();
   }
   else if (customStyle == "sparkle") {
     fadeBuffers(228);
-    for (uint8_t k = 0; k < 5; k++) {
-      uint16_t idx = random(0, LED_COUNT);
+    uint8_t count = max(1, min(5, (int)(len / 50 + 1)));
+    for (uint8_t n = 0; n < count; n++) {
+      uint16_t idx = random(0, len);
       uint8_t cIdx = random(0, 3);
       bufR[idx] = customC[cIdx][0];
       bufG[idx] = customC[cIdx][1];
@@ -316,6 +399,7 @@ void renderCustomEffect() {
     flushBuffer();
   }
   else if (customStyle == "pulse") {
+    clearInactivePixels();
     uint32_t total = (uint32_t)effectStep * 4UL;
     uint8_t phase = total & 0xFF;
     uint8_t cIdx = (total >> 8) % 3;
@@ -324,20 +408,22 @@ void renderCustomEffect() {
     uint8_t r = ((uint16_t)customC[cIdx][0] * level) >> 8;
     uint8_t g = ((uint16_t)customC[cIdx][1] * level) >> 8;
     uint8_t b = ((uint16_t)customC[cIdx][2] * level) >> 8;
-    strip.fill(strip.Color(r, g, b), 0, LED_COUNT);
+    strip.fill(strip.Color(r, g, b), activeStartIdx(), len);
     strip.show();
   }
   else if (customStyle == "comet") {
     fadeBuffers(220);
-    for (uint8_t k = 0; k < 4; k++) {
-      uint16_t idx = (position + k) % LED_COUNT;
-      uint8_t cIdx = (k >= 2) ? 2 : (k == 1 ? 1 : 0);
+    uint8_t stepSz = (len < 40) ? 1 : 2;
+    uint8_t headLen = min((uint16_t)4, len);
+    for (uint8_t j = 0; j < headLen; j++) {
+      uint16_t idx = (position + j) % len;
+      uint8_t cIdx = (j >= 2) ? 2 : (j == 1 ? 1 : 0);
       bufR[idx] = customC[cIdx][0];
       bufG[idx] = customC[cIdx][1];
       bufB[idx] = customC[cIdx][2];
     }
     flushBuffer();
-    position = (position + 2) % LED_COUNT;
+    position = (position + stepSz) % len;
   }
 }
 
@@ -377,6 +463,8 @@ void updateEffect() {
   }
 
   effectStep++;
+  uint16_t len = activeLength();
+  if (position >= (int16_t)len) position = 0;
 
   if (isCustomActive) {
     renderCustomEffect();
@@ -391,44 +479,46 @@ void updateEffect() {
     bufG[position] = green;
     bufB[position] = blue;
     flushBuffer();
-    position = (position + 1) % LED_COUNT;
+    position = (position + 1) % len;
   }
   // 2. Reverse Color Wipe
   else if (currentEffect == "reverse_wipe") {
     if (position == 0) clearBuffers();
-    int16_t idx = LED_COUNT - 1 - position;
+    int16_t idx = len - 1 - position;
     bufR[idx] = red;
     bufG[idx] = green;
     bufB[idx] = blue;
     flushBuffer();
-    position = (position + 1) % LED_COUNT;
+    position = (position + 1) % len;
   }
   // 3. Breathing
   else if (currentEffect == "breathing") {
+    clearInactivePixels();
     uint8_t phase = (effectStep * 4) & 0xFF;
     uint16_t tri = (phase < 128) ? (phase * 2) : ((255 - phase) * 2);
     uint16_t level = (tri * tri) >> 8;
     uint8_t r = ((uint16_t)red * level) >> 8;
     uint8_t g = ((uint16_t)green * level) >> 8;
     uint8_t b = ((uint16_t)blue * level) >> 8;
-    strip.fill(strip.Color(r, g, b), 0, LED_COUNT);
+    strip.fill(strip.Color(r, g, b), activeStartIdx(), len);
     strip.show();
   }
   // 4. Running LED
   else if (currentEffect == "running") {
     strip.clear();
-    strip.setPixelColor(position, strip.Color(red, green, blue));
+    setActivePixel(position, strip.Color(red, green, blue));
     strip.show();
-    position = (position + 1) % LED_COUNT;
+    position = (position + 1) % len;
   }
   // 5. Theater Chase
   else if (currentEffect == "theater_chase") {
+    clearInactivePixels();
     uint8_t offset = effectStep % 3;
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      if ((i + offset) % 3 == 0) {
-        strip.setPixelColor(i, strip.Color(red, green, blue));
+    for (uint16_t k = 0; k < len; k++) {
+      if ((k + offset) % 3 == 0) {
+        setActivePixel(k, strip.Color(red, green, blue));
       } else {
-        strip.setPixelColor(i, 0);
+        setActivePixel(k, 0);
       }
     }
     strip.show();
@@ -436,10 +526,10 @@ void updateEffect() {
   // 6. Knight Rider (Larson Scanner)
   else if (currentEffect == "knight_rider") {
     fadeBuffers(195);
-    for (int8_t k = -2; k <= 2; k++) {
-      int16_t idx = position + k;
-      if (idx >= 0 && idx < LED_COUNT) {
-        uint8_t att = (k == 0) ? 255 : (abs(k) == 1 ? 155 : 80);
+    for (int8_t j = -2; j <= 2; j++) {
+      int16_t idx = position + j;
+      if (idx >= 0 && idx < (int16_t)len) {
+        uint8_t att = (j == 0) ? 255 : (abs(j) == 1 ? 155 : 80);
         uint8_t rr = ((uint16_t)red * att) >> 8;
         uint8_t gg = ((uint16_t)green * att) >> 8;
         uint8_t bb = ((uint16_t)blue * att) >> 8;
@@ -449,9 +539,10 @@ void updateEffect() {
       }
     }
     flushBuffer();
-    position += knightDir * 2;
-    if (position >= LED_COUNT - 1) {
-      position = LED_COUNT - 1;
+    uint8_t stepSz = (len < 40) ? 1 : 2;
+    position += knightDir * stepSz;
+    if (position >= (int16_t)len - 1) {
+      position = (int16_t)len - 1;
       knightDir = -1;
     } else if (position <= 0) {
       position = 0;
@@ -461,53 +552,58 @@ void updateEffect() {
   // 7. Comet
   else if (currentEffect == "comet") {
     fadeBuffers(220);
-    for (uint8_t k = 0; k < 3; k++) {
-      uint16_t idx = (position + k) % LED_COUNT;
+    uint8_t stepSz = (len < 40) ? 1 : 2;
+    uint8_t headLen = min((uint16_t)3, len);
+    for (uint8_t j = 0; j < headLen; j++) {
+      uint16_t idx = (position + j) % len;
       bufR[idx] = red;
       bufG[idx] = green;
       bufB[idx] = blue;
     }
     flushBuffer();
-    position = (position + 2) % LED_COUNT;
+    position = (position + stepSz) % len;
   }
   // 8. Meteor
   else if (currentEffect == "meteor") {
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
+    for (uint16_t k = 0; k < len; k++) {
       if (random(10) > 3) {
-        bufR[i] = ((uint16_t)bufR[i] * 185) >> 8;
-        bufG[i] = ((uint16_t)bufG[i] * 185) >> 8;
-        bufB[i] = ((uint16_t)bufB[i] * 185) >> 8;
+        bufR[k] = ((uint16_t)bufR[k] * 185) >> 8;
+        bufG[k] = ((uint16_t)bufG[k] * 185) >> 8;
+        bufB[k] = ((uint16_t)bufB[k] * 185) >> 8;
       }
     }
-    for (uint8_t k = 0; k < 5; k++) {
-      int16_t idx = position - k;
-      if (idx >= 0 && idx < LED_COUNT) {
+    for (uint8_t j = 0; j < 5; j++) {
+      int16_t idx = position - j;
+      if (idx >= 0 && idx < (int16_t)len) {
         bufR[idx] = red;
         bufG[idx] = green;
         bufB[idx] = blue;
       }
     }
     flushBuffer();
-    position = (position + 2) % (LED_COUNT + 40);
+    uint8_t stepSz = (len < 40) ? 1 : 2;
+    position = (position + stepSz) % (len + 30);
   }
   // 9. Rainbow
   else if (currentEffect == "rainbow") {
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      uint16_t hue = rainbowHue + ((uint32_t)i * 65536UL / LED_COUNT);
-      strip.setPixelColor(i, strip.gamma32(strip.ColorHSV(hue)));
+    clearInactivePixels();
+    for (uint16_t k = 0; k < len; k++) {
+      uint16_t hue = rainbowHue + ((uint32_t)k * 65536UL / len);
+      setActivePixel(k, strip.gamma32(strip.ColorHSV(hue)));
     }
     strip.show();
     rainbowHue += 256;
   }
   // 10. Rainbow Chase
   else if (currentEffect == "rainbow_chase") {
+    clearInactivePixels();
     uint8_t offset = effectStep % 3;
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      if ((i + offset) % 3 == 0) {
-        uint16_t hue = rainbowHue + ((uint32_t)i * 65536UL / LED_COUNT);
-        strip.setPixelColor(i, strip.gamma32(strip.ColorHSV(hue)));
+    for (uint16_t k = 0; k < len; k++) {
+      if ((k + offset) % 3 == 0) {
+        uint16_t hue = rainbowHue + ((uint32_t)k * 65536UL / len);
+        setActivePixel(k, strip.gamma32(strip.ColorHSV(hue)));
       } else {
-        strip.setPixelColor(i, 0);
+        setActivePixel(k, 0);
       }
     }
     strip.show();
@@ -515,15 +611,16 @@ void updateEffect() {
   }
   // 11. Aurora
   else if (currentEffect == "aurora") {
+    clearInactivePixels();
     float t = effectStep * 0.08f;
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      float w1 = (sinf(i * 0.045f + t) + 1.0f) * 0.5f;
-      float w2 = (sinf(i * 0.025f - t * 0.7f) + 1.0f) * 0.5f;
-      float w3 = (sinf(i * 0.070f + t * 1.3f) + 1.0f) * 0.5f;
+    for (uint16_t k = 0; k < len; k++) {
+      float w1 = (sinf(k * 0.045f + t) + 1.0f) * 0.5f;
+      float w2 = (sinf(k * 0.025f - t * 0.7f) + 1.0f) * 0.5f;
+      float w3 = (sinf(k * 0.070f + t * 1.3f) + 1.0f) * 0.5f;
       uint8_t r = (uint8_t)constrain((int)(w3 * 130.0f * w2), 0, 255);
       uint8_t g = (uint8_t)constrain((int)(w1 * 235.0f + w2 * 40.0f), 0, 255);
       uint8_t b = (uint8_t)constrain((int)(w2 * 220.0f + w3 * 90.0f), 0, 255);
-      strip.setPixelColor(i, strip.Color(r, g, b));
+      setActivePixel(k, strip.Color(r, g, b));
     }
     strip.show();
   }
@@ -557,39 +654,44 @@ void updateEffect() {
   }
   // 13. Plasma
   else if (currentEffect == "plasma") {
+    clearInactivePixels();
     float t = effectStep * 0.07f;
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      float v = sinf(i * 0.04f + t) + sinf(i * 0.025f - t * 1.2f) + sinf((i * 0.03f + t) * 0.7f);
+    for (uint16_t k = 0; k < len; k++) {
+      float v = sinf(k * 0.04f + t) + sinf(k * 0.025f - t * 1.2f) + sinf((k * 0.03f + t) * 0.7f);
       uint16_t hue = (uint16_t)(((v + 3.0f) / 6.0f) * 65535.0f) + (effectStep * 180);
-      strip.setPixelColor(i, strip.gamma32(strip.ColorHSV(hue)));
+      setActivePixel(k, strip.gamma32(strip.ColorHSV(hue)));
     }
     strip.show();
   }
   // 14. Fire
   else if (currentEffect == "fire") {
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
+    clearInactivePixels();
+    for (uint16_t k = 0; k < len; k++) {
       uint8_t cool = random(0, 18);
-      fireHeat[i] = (fireHeat[i] > cool) ? (fireHeat[i] - cool) : 0;
+      fireHeat[k] = (fireHeat[k] > cool) ? (fireHeat[k] - cool) : 0;
     }
-    for (int16_t k = LED_COUNT - 1; k >= 2; k--) {
-      fireHeat[k] = (fireHeat[k - 1] + fireHeat[k - 2] + fireHeat[k - 2]) / 3;
+    if (len >= 3) {
+      for (int16_t k = len - 1; k >= 2; k--) {
+        fireHeat[k] = (fireHeat[k - 1] + fireHeat[k - 2] + fireHeat[k - 2]) / 3;
+      }
     }
+    uint16_t sparkZone = min((uint16_t)14, len);
     for (uint8_t j = 0; j < 4; j++) {
       if (random(100) < 65) {
-        uint8_t y = random(0, 14);
+        uint8_t y = random(0, sparkZone);
         uint16_t hVal = fireHeat[y] + random(150, 255);
         fireHeat[y] = (hVal > 255) ? 255 : (uint8_t)hVal;
       }
     }
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      uint8_t t192 = ((uint16_t)fireHeat[i] * 191) / 255;
+    for (uint16_t k = 0; k < len; k++) {
+      uint8_t t192 = ((uint16_t)fireHeat[k] * 191) / 255;
       uint8_t ramp = (t192 & 0x3F) << 2;
       if (t192 > 128) {
-        strip.setPixelColor(i, strip.Color(255, 255, ramp));
+        setActivePixel(k, strip.Color(255, 255, ramp));
       } else if (t192 > 64) {
-        strip.setPixelColor(i, strip.Color(255, ramp, 0));
+        setActivePixel(k, strip.Color(255, ramp, 0));
       } else {
-        strip.setPixelColor(i, strip.Color(ramp, 0, 0));
+        setActivePixel(k, strip.Color(ramp, 0, 0));
       }
     }
     strip.show();
@@ -597,8 +699,9 @@ void updateEffect() {
   // 15. Twinkle
   else if (currentEffect == "twinkle") {
     fadeBuffers(228);
-    for (uint8_t k = 0; k < 4; k++) {
-      uint16_t idx = random(0, LED_COUNT);
+    uint8_t count = max(1, min(4, (int)(len / 50 + 1)));
+    for (uint8_t j = 0; j < count; j++) {
+      uint16_t idx = random(0, len);
       bufR[idx] = red;
       bufG[idx] = green;
       bufB[idx] = blue;
@@ -609,13 +712,13 @@ void updateEffect() {
   else if (currentEffect == "fireworks") {
     fadeBuffers(215);
     if (fwCooldown == 0) {
-      int16_t center = random(20, LED_COUNT - 20);
+      int16_t center = (len > 40) ? random(20, len - 20) : random(0, len);
       uint8_t cr, cg, cb;
       unpackColor32(strip.gamma32(strip.ColorHSV((uint16_t)random(0, 65536))), cr, cg, cb);
-      for (int8_t k = -12; k <= 12; k++) {
-        if (random(10) > 3) {
-          int16_t idx = center + k;
-          uint8_t falloff = 255 - (abs(k) * 18);
+      for (int8_t j = -12; j <= 12; j++) {
+        int16_t idx = center + j;
+        if (idx >= 0 && idx < (int16_t)len && random(10) > 3) {
+          uint8_t falloff = 255 - (abs(j) * 18);
           uint16_t nr = bufR[idx] + (((uint16_t)cr * falloff) >> 8);
           uint16_t ng = bufG[idx] + (((uint16_t)cg * falloff) >> 8);
           uint16_t nb = bufB[idx] + (((uint16_t)cb * falloff) >> 8);
@@ -640,20 +743,24 @@ void updateEffect() {
 void publishStatus() {
   if (!mqttClient.connected()) return;
 
-  char status[240];
+  char status[280];
   snprintf(
     status,
     sizeof(status),
     "{\"power\":%s,\"red\":%u,\"green\":%u,"
     "\"blue\":%u,\"color\":\"%02X%02X%02X\","
     "\"brightness\":%u,\"effect\":\"%s\","
-    "\"speed\":%u}",
+    "\"speed\":%u,\"ledCount\":%u,"
+    "\"startLed\":%u,\"endLed\":%u}",
     powerState ? "true" : "false",
     red, green, blue,
     red, green, blue,
     brightnessPercent,
     currentEffect.c_str(),
-    speedDelay
+    speedDelay,
+    ledCount,
+    startLed,
+    endLed
   );
 
   mqttClient.publish(topicStatus, status, true);
@@ -725,6 +832,10 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     int value = message.toInt();
     speedDelay = constrain(value, 5, 200);
   }
+  // SCENE (<ledCount>:<startLed>:<endLed>)
+  else if (receivedTopic == topicScene) {
+    parseScenePayload(message);
+  }
   // CLEAR
   else if (receivedTopic == topicClear) {
     powerState = false;
@@ -765,6 +876,7 @@ void reconnectMQTT() {
     mqttClient.subscribe(topicBrightness);
     mqttClient.subscribe(topicEffect);
     mqttClient.subscribe(topicSpeed);
+    mqttClient.subscribe(topicScene);
     mqttClient.subscribe(topicClear);
     publishStatus();
   } else {
@@ -799,7 +911,13 @@ void sendState() {
   json += String(speedDelay);
   json += ",\"effect\":\"";
   json += currentEffect;
-  json += "\",\"mqtt\":";
+  json += "\",\"ledCount\":";
+  json += String(ledCount);
+  json += ",\"startLed\":";
+  json += String(startLed);
+  json += ",\"endLed\":";
+  json += String(endLed);
+  json += ",\"mqtt\":";
   json += mqttClient.connected() ? "true" : "false";
   json += "}";
 
@@ -859,6 +977,16 @@ void setupRoutes() {
     server.send(200, "text/plain", "Speed Updated");
   });
 
+  server.on("/scene", []() {
+    int c = server.hasArg("count") ? server.arg("count").toInt() : ledCount;
+    int s = server.hasArg("start") ? server.arg("start").toInt() : startLed;
+    int e = server.hasArg("end") ? server.arg("end").toInt() : endLed;
+    applySceneParams(c, s, e);
+    publishStatus();
+    sendCorsHeaders();
+    server.send(200, "text/plain", "Scene Updated");
+  });
+
   server.on("/power", []() {
     if (server.hasArg("state")) {
       powerState = (server.arg("state") == "1");
@@ -914,7 +1042,7 @@ void setup() {
 
   mqttClient.setServer(mqttServer, mqttPort);
   mqttClient.setCallback(mqttCallback);
-  mqttClient.setBufferSize(300);
+  mqttClient.setBufferSize(384);
 
   setupRoutes();
   reconnectMQTT();

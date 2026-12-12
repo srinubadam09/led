@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Power } from 'lucide-react';
+import { AlertTriangle, Power, Sparkles } from 'lucide-react';
 import ControlDeck from './components/ControlDeck';
 import LedScenePanel from './components/LedScenePanel';
 import RealisticLedStrip from './components/RealisticLedStrip';
@@ -50,6 +50,7 @@ export default function App() {
 
   const rgb = useMemo(() => hsvToRgb(hsv.h, hsv.s, hsv.v), [hsv]);
   const hex = useMemo(() => rgbToHex(rgb.r, rgb.g, rgb.b), [rgb]);
+  const activeColorCss = `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`;
 
   const markInteraction = useCallback((dragging = false) => {
     isDraggingRef.current = dragging;
@@ -273,15 +274,30 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      style={{
+        '--active-rgb': `${rgb.r}, ${rgb.g}, ${rgb.b}`,
+      }}
+    >
+      <div
+        className="page-ambient-aura"
+        style={{
+          opacity: power ? 0.85 : 0.15,
+          background: `radial-gradient(ellipse 70% 50% at 50% 0%, rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.18), transparent 72%)`,
+        }}
+      />
       <div className="sticky-top">
         <header className="topbar">
           <div className="brand">
-            <div className={`conn-dot ${connStatus.mqttConnected ? 'online' : ''}`} />
+            <div className="brand-mark">
+              <Sparkles size={16} />
+            </div>
             <div>
-              <h1>Welcome to Badam's Zone</h1>
+              <h1>Welcome to Badam&apos;s Zone</h1>
               <p className="conn-sub">
-                {connStatus.mqttConnected ? 'MQTT Connected' : connStatus.label}
+                <span className={`conn-dot inline ${connStatus.mqttConnected ? 'online' : ''}`} />
+                {connStatus.mqttConnected ? 'Live · Strip Ready' : connStatus.label}
               </p>
             </div>
           </div>
@@ -337,6 +353,7 @@ export default function App() {
             effect={effect}
             speed={speed}
             wheelHex={hex}
+            activeColorCss={activeColorCss}
             customTransitions={customTransitions}
             onBrightnessDrag={handleBrightnessDrag}
             onBrightnessRelease={handleBrightnessRelease}
@@ -350,6 +367,7 @@ export default function App() {
 
         <LedScenePanel
           scene={scene}
+          activeColorCss={activeColorCss}
           onSceneChange={setScene}
           onSceneCommit={handleSceneCommit}
         />

@@ -5,10 +5,18 @@ import { clamp } from '../utils/colorMath';
 
 const COUNT_PRESETS = [60, 144, 150, 300, 450, 600];
 
-export default function LedScenePanel({ scene, onSceneChange, onSceneCommit }) {
+export default function LedScenePanel({
+  scene,
+  activeColorCss,
+  onSceneChange,
+  onSceneCommit,
+}) {
   const [expanded, setExpanded] = useState(false);
   const { ledCount, startLed, endLed } = scene;
   const activeCount = Math.max(1, endLed - startLed + 1);
+
+  const leftPct = ((startLed - 1) / Math.max(1, ledCount)) * 100;
+  const widthPct = (activeCount / Math.max(1, ledCount)) * 100;
 
   const applyUpdate = (nextCount, nextStart, nextEnd, commit = false) => {
     const c = clamp(Math.round(nextCount || 1), 1, MAX_LED_COUNT);
@@ -30,20 +38,32 @@ export default function LedScenePanel({ scene, onSceneChange, onSceneCommit }) {
         <div className="scene-title-wrap">
           <SlidersHorizontal size={16} className="panel-icon" />
           <div>
-            <h2>LED Scene &amp; Count</h2>
+            <h2>LED Strip Range &amp; Length</h2>
             <p className="scene-summary mono">
-              Active LEDs {startLed}–{endLed} ({activeCount} lit / {ledCount} total)
+              Lit {startLed}–{endLed} ({activeCount} of {ledCount} LEDs)
             </p>
           </div>
         </div>
-        <span className="scene-chevron">
-          {expanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
-        </span>
+
+        <div className="scene-header-right">
+          <div className="mini-zone-bar" aria-hidden="true">
+            <div
+              className="mini-zone-active"
+              style={{
+                left: `${leftPct}%`,
+                width: `${widthPct}%`,
+                background: activeColorCss || 'var(--accent-cyan)',
+              }}
+            />
+          </div>
+          <span className="scene-chevron">
+            {expanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+          </span>
+        </div>
       </button>
 
       {expanded && (
         <div className="scene-body">
-          {/* Strip LED Count */}
           <div className="scene-block">
             <div className="scene-block-head">
               <span>Total Strip LEDs (1–{MAX_LED_COUNT})</span>
@@ -53,7 +73,12 @@ export default function LedScenePanel({ scene, onSceneChange, onSceneCommit }) {
                 max={MAX_LED_COUNT}
                 value={ledCount}
                 onChange={(e) =>
-                  applyUpdate(Number(e.target.value), startLed, Math.min(endLed, Number(e.target.value) || 1), true)
+                  applyUpdate(
+                    Number(e.target.value),
+                    startLed,
+                    Math.min(endLed, Number(e.target.value) || 1),
+                    true
+                  )
                 }
                 className="scene-num-input mono"
                 aria-label="Total Strip LEDs"
@@ -76,10 +101,9 @@ export default function LedScenePanel({ scene, onSceneChange, onSceneCommit }) {
 
           <div className="fader-divider" />
 
-          {/* Controllable Active Segment */}
           <div className="scene-block">
             <div className="scene-block-head">
-              <span>Active LED Range (Zone)</span>
+              <span>Active Lit Segment</span>
               <span className="fader-badge mono">
                 {startLed} → {endLed}
               </span>

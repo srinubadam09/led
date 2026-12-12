@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Home, Layers } from 'lucide-react';
 import { MAX_LED_COUNT } from '../constants/mqttConfig';
 import { hexToRgb, neoPixelHue16ToRgb } from '../utils/colorMath';
 
@@ -109,6 +110,7 @@ export default function RealisticLedStrip({
   startLed = 1,
   endLed = 300,
 }) {
+  const [sceneView, setSceneView] = useState('room'); // 'room' | 'strip'
   const canvasRef = useRef(null);
   const propsRef = useRef({
     power,
@@ -121,6 +123,7 @@ export default function RealisticLedStrip({
     ledCount,
     startLed,
     endLed,
+    sceneView,
   });
   propsRef.current = {
     power,
@@ -133,6 +136,7 @@ export default function RealisticLedStrip({
     ledCount,
     startLed,
     endLed,
+    sceneView,
   };
 
   const simRef = useRef({
@@ -171,7 +175,6 @@ export default function RealisticLedStrip({
     }
   }, [effect, startLed, endLed]);
 
-  // Persistent 60 FPS loop
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -526,7 +529,11 @@ export default function RealisticLedStrip({
       }
 
       ctx.clearRect(0, 0, w, h);
-      drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds, p.power);
+      if (p.sceneView === 'room') {
+        drawRoomSceneFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds, p.power);
+      } else {
+        drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds, p.power);
+      }
       rafId = requestAnimationFrame(renderFrame);
     };
 
@@ -555,6 +562,28 @@ export default function RealisticLedStrip({
     <section className="strip-hero">
       <div className="ambient-wall-wash" style={{ background: ambientGlow }} />
       <canvas ref={canvasRef} className="led-canvas" />
+
+      <div className="scene-switch-pills">
+        <button
+          type="button"
+          className={`scene-view-btn ${sceneView === 'room' ? 'active' : ''}`}
+          onClick={() => setSceneView('room')}
+          title="Ambient Room Glow View"
+        >
+          <Home size={12} />
+          <span>Room</span>
+        </button>
+        <button
+          type="button"
+          className={`scene-view-btn ${sceneView === 'strip' ? 'active' : ''}`}
+          onClick={() => setSceneView('strip')}
+          title="LED Strip Hardware View"
+        >
+          <Layers size={12} />
+          <span>Strip</span>
+        </button>
+      </div>
+
       <div className="strip-hud mono">
         <span>
           {power
@@ -572,6 +601,93 @@ export default function RealisticLedStrip({
       </div>
     </section>
   );
+}
+
+function drawRoomSceneFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds, power) {
+  const padX = w * 0.08;
+  const shelfW = w - padX * 2;
+  const shelfY = h * 0.64;
+
+  // Architectural dark matte wall backdrop
+  const wallGrad = ctx.createLinearGradient(0, 0, 0, h);
+  wallGrad.addColorStop(0, '#090c14');
+  wallGrad.addColorStop(0.75, '#0e1320');
+  wallGrad.addColorStop(1, '#07090f');
+  ctx.fillStyle = wallGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle vertical acoustic slat wall ribs for depth
+  ctx.fillStyle = 'rgba(255,255,255,0.022)';
+  const ribSpacing = Math.max(12 * dpr, w / 36);
+  for (let rx = padX; rx <= padX + shelfW; rx += ribSpacing) {
+    ctx.fillRect(rx, 0, 2 * dpr, shelfY);
+  }
+
+  // Upward & downward wall-wash bounce across 18 light zones
+  if (power) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const zones = Math.min(18, totalLeds);
+    const zoneW = shelfW / zones;
+    const step = totalLeds / zones;
+
+    for (let z = 0; z < zones; z++) {
+      const idx = Math.min(totalLeds - 1, Math.floor((z + 0.5) * step));
+      const r = ledsR[idx];
+      const g = ledsG[idx];
+      const b = ledsB[idx];
+      if (r + g + b < 6) continue;
+      const x = padX + z * zoneW;
+
+      // Wide ambient wall wash upward
+      ctx.fillStyle = `rgba(${r},${g},${b},0.17)`;
+      ctx.fillRect(x - zoneW * 0.45, shelfY - h * 0.58, zoneW * 1.9, h * 0.62);
+
+      // Tighter hot core right above the shelf strip
+      ctx.fillStyle = `rgba(${r},${g},${b},0.28)`;
+      ctx.fillRect(x - zoneW * 0.18, shelfY - h * 0.24, zoneW * 1.36, h * 0.26);
+
+      // Subtle under-shelf bounce
+      ctx.fillStyle = `rgba(${r},${g},${b},0.11)`;
+      ctx.fillRect(x - zoneW * 0.2, shelfY + 9 * dpr, zoneW * 1.4, h * 0.24);
+    }
+    ctx.restore();
+  }
+
+  // Glowing LED strip ribbon tucked along the back edge of the floating shelf
+  const stripH = Math.max(4 * dpr, h * 0.055);
+  const diodeW = shelfW / totalLeds;
+  for (let i = 0; i < totalLeds; i++) {
+    const r = ledsR[i];
+    const g = ledsG[i];
+    const b = ledsB[i];
+    if (r + g + b > 2) {
+      const x = padX + i * diodeW;
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(x - 0.4, shelfY - stripH, diodeW + 1.0, stripH);
+    }
+  }
+
+  // Floating architectural walnut/slate shelf + subtle desk monitor silhouette
+  const shelfH = Math.max(8 * dpr, h * 0.09);
+  const shelfGrad = ctx.createLinearGradient(0, shelfY, 0, shelfY + shelfH);
+  shelfGrad.addColorStop(0, '#2a3244');
+  shelfGrad.addColorStop(0.25, '#191f2c');
+  shelfGrad.addColorStop(1, '#0d1018');
+  roundRect(ctx, padX - 8 * dpr, shelfY, shelfW + 16 * dpr, shelfH, 3 * dpr);
+  ctx.fillStyle = shelfGrad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+  ctx.lineWidth = 1 * dpr;
+  ctx.stroke();
+
+  // Minimalist geometric decor silhouettes sitting on shelf (speaker + plant vase)
+  const decorBaseY = shelfY;
+  ctx.fillStyle = '#0c1019';
+  roundRect(ctx, padX + shelfW * 0.14, decorBaseY - 20 * dpr, 13 * dpr, 20 * dpr, 2 * dpr);
+  ctx.fill();
+  roundRect(ctx, padX + shelfW * 0.8, decorBaseY - 15 * dpr, 16 * dpr, 15 * dpr, 3 * dpr);
+  ctx.fill();
 }
 
 function drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds, power) {
@@ -593,21 +709,24 @@ function drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds,
       const b = ledsB[idx];
       if (r + g + b < 8) continue;
       const x = padX + z * zoneW;
-      ctx.fillStyle = `rgba(${r},${g},${b},0.16)`;
+      ctx.fillStyle = `rgba(${r},${g},${b},0.18)`;
       ctx.fillRect(x - zoneW * 0.35, barY - barH * 0.85, zoneW * 1.7, barH * 2.7);
     }
     ctx.restore();
   }
 
   const housingGrad = ctx.createLinearGradient(0, barY - 5 * dpr, 0, barY + barH + 5 * dpr);
-  housingGrad.addColorStop(0, '#363d4d');
-  housingGrad.addColorStop(0.25, '#1a1f2a');
+  housingGrad.addColorStop(0, '#3a4254');
+  housingGrad.addColorStop(0.25, '#1b212d');
   housingGrad.addColorStop(0.75, '#151923');
-  housingGrad.addColorStop(1, '#2b3242');
+  housingGrad.addColorStop(1, '#2d3546');
 
   roundRect(ctx, padX - 6 * dpr, barY - 4 * dpr, barW + 12 * dpr, barH + 8 * dpr, 7 * dpr);
   ctx.fillStyle = housingGrad;
   ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.lineWidth = 1 * dpr;
+  ctx.stroke();
 
   roundRect(ctx, padX, barY, barW, barH, 4 * dpr);
   ctx.fillStyle = power ? '#1c212d' : '#161a24';
@@ -629,7 +748,7 @@ function drawDiffuserChannelFast(ctx, w, h, dpr, ledsR, ledsG, ledsB, totalLeds,
     }
   }
 
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fillStyle = 'rgba(255,255,255,0.13)';
   ctx.fillRect(padX, barY, barW, barH * 0.25);
   ctx.restore();
 }

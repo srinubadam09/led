@@ -16,8 +16,8 @@ export default function SmoothColorPalette({
   const [dragging, setDragging] = useState(false);
 
   const activeColorCss = `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`;
+  const matchedPreset = COLOR_PRESETS.find((p) => p.hex === hex);
 
-  // Draw crisp circular color wheel once (only redraw if size changes noticeably)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -107,61 +107,66 @@ export default function SmoothColorPalette({
   return (
     <div className="panel-card palette-card">
       <div className="panel-head">
-        <h2>Color Wheel</h2>
+        <div>
+          <h2>Color Wheel</h2>
+          <p className="panel-hint">Touch anywhere to blend colors smoothly</p>
+        </div>
         <div className="color-pill">
           <span
             className="color-dot"
             style={{
               backgroundColor: activeColorCss,
               boxShadow: power
-                ? `0 0 12px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.75)`
+                ? `0 0 12px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.8)`
                 : 'none',
             }}
           />
-          <span className="mono">#{hex}</span>
+          <span className="mono">{matchedPreset ? matchedPreset.name : `#${hex}`}</span>
         </div>
       </div>
 
       <div className="wheel-stage">
-        <div
-          ref={wheelRef}
-          className={`color-wheel-wrap ${dragging ? 'dragging' : ''}`}
-          style={{
-            boxShadow: power
-              ? `0 0 28px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.2), inset 0 0 0 2px rgba(255,255,255,0.12)`
-              : 'inset 0 0 0 2px rgba(255,255,255,0.1)',
-          }}
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            setDragging(true);
-            pickFromPointer(e.clientX, e.clientY, false);
-          }}
-          onPointerMove={(e) => {
-            if (!dragging) return;
-            e.preventDefault();
-            pickFromPointer(e.clientX, e.clientY, false);
-          }}
-          onPointerUp={(e) => {
-            if (!dragging) return;
-            setDragging(false);
-            pickFromPointer(e.clientX, e.clientY, true);
-          }}
-          onPointerCancel={() => setDragging(false)}
-        >
-          <canvas ref={canvasRef} className="color-wheel-canvas" />
+        <div className="wheel-bezel">
           <div
-            className="wheel-puck"
+            ref={wheelRef}
+            className={`color-wheel-wrap ${dragging ? 'dragging' : ''}`}
             style={{
-              left: `${puckX}%`,
-              top: `${puckY}%`,
-              backgroundColor: activeColorCss,
+              boxShadow: power
+                ? `0 0 34px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.24), inset 0 0 0 2px rgba(255,255,255,0.14)`
+                : 'inset 0 0 0 2px rgba(255,255,255,0.1)',
             }}
-          />
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setDragging(true);
+              pickFromPointer(e.clientX, e.clientY, false);
+            }}
+            onPointerMove={(e) => {
+              if (!dragging) return;
+              e.preventDefault();
+              pickFromPointer(e.clientX, e.clientY, false);
+            }}
+            onPointerUp={(e) => {
+              if (!dragging) return;
+              setDragging(false);
+              pickFromPointer(e.clientX, e.clientY, true);
+            }}
+            onPointerCancel={() => setDragging(false)}
+          >
+            <canvas ref={canvasRef} className="color-wheel-canvas" />
+            <div
+              className="wheel-puck"
+              style={{
+                left: `${puckX}%`,
+                top: `${puckY}%`,
+                backgroundColor: activeColorCss,
+              }}
+            />
+          </div>
         </div>
       </div>
 
-      {/* Quick Presets */}
+      {/* Tactile Illuminated Color Orbs */}
       <div className="preset-dots">
         {COLOR_PRESETS.map((p) => {
           const active = hex === p.hex;
@@ -177,10 +182,10 @@ export default function SmoothColorPalette({
               <span
                 className="preset-chip"
                 style={{
-                  backgroundColor: `#${p.hex}`,
+                  background: `radial-gradient(circle at 32% 28%, rgba(255,255,255,0.55) 0%, #${p.hex} 48%, #${p.hex} 100%)`,
                   boxShadow: active
-                    ? `0 0 14px #${p.hex}`
-                    : 'inset 0 2px 4px rgba(255,255,255,0.35)',
+                    ? `0 0 16px #${p.hex}, 0 0 4px #fff`
+                    : '0 4px 10px rgba(0,0,0,0.45)',
                 }}
               />
               <span className="preset-label">{p.name}</span>

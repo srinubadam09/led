@@ -1,5 +1,18 @@
 import React, { useRef, useState } from 'react';
-import { Gauge, Pipette, Plus, SunMedium, Trash2 } from 'lucide-react';
+import {
+  Flame,
+  Gauge,
+  Palette,
+  Pipette,
+  Plus,
+  Snowflake,
+  Sparkles,
+  Sun,
+  SunMedium,
+  Trash2,
+  Waves,
+  Zap,
+} from 'lucide-react';
 import {
   CUSTOM_STYLES,
   EFFECT_CATEGORIES,
@@ -12,6 +25,26 @@ const SPEED_PRESETS = [
   { label: 'Normal', value: 35 },
   { label: 'Slow', value: 110 },
 ];
+
+function getEffectIcon(id) {
+  if (['ocean', 'sunset', 'cyberpunk', 'emerald', 'candy', 'aurora'].includes(id)) {
+    return Waves;
+  }
+  if (['fire', 'lava'].includes(id)) return Flame;
+  if (['royal_gold', 'breathing', 'solid'].includes(id)) return Sun;
+  if (['twinkle', 'fireworks', 'cherry', 'rainbow', 'rainbow_chase', 'plasma'].includes(id)) {
+    return Sparkles;
+  }
+  if (['knight_rider', 'running', 'comet', 'meteor'].includes(id)) return Zap;
+  if (id === 'arctic') return Snowflake;
+  return Palette;
+}
+
+function getSpeedLabel(ms) {
+  if (ms <= 20) return 'Fast';
+  if (ms <= 70) return 'Medium';
+  return 'Relaxed';
+}
 
 function SmoothSlider({ min, max, value, accentColor, onDrag, onRelease, ariaLabel }) {
   const trackRef = useRef(null);
@@ -84,6 +117,7 @@ export default function ControlDeck({
   effect,
   speed,
   wheelHex,
+  activeColorCss,
   customTransitions,
   onBrightnessDrag,
   onBrightnessRelease,
@@ -148,7 +182,11 @@ export default function ControlDeck({
         <div className="fader-block">
           <div className="fader-head">
             <div className="fader-title">
-              <SunMedium size={17} className="panel-icon" />
+              <SunMedium
+                size={17}
+                className="panel-icon"
+                style={{ opacity: Math.max(0.35, brightness / 100) }}
+              />
               <span>Brightness</span>
             </div>
             <span className="fader-badge mono">{brightness}%</span>
@@ -158,15 +196,15 @@ export default function ControlDeck({
             min={0}
             max={100}
             value={brightness}
-            accentColor="linear-gradient(90deg, #0099ff, #00d9ff)"
+            accentColor={`linear-gradient(90deg, rgba(0,180,255,0.65), ${activeColorCss || '#00d9ff'})`}
             ariaLabel="Brightness"
             onDrag={onBrightnessDrag}
             onRelease={onBrightnessRelease}
           />
           <div className="fader-scale">
-            <span>0%</span>
-            <span>50%</span>
-            <span>100%</span>
+            <span>Dim</span>
+            <span>Medium</span>
+            <span>Max</span>
           </div>
         </div>
 
@@ -176,7 +214,7 @@ export default function ControlDeck({
           <div className="fader-head">
             <div className="fader-title">
               <Gauge size={17} className="panel-icon" />
-              <span>Transition Speed</span>
+              <span>Speed · {getSpeedLabel(speed)}</span>
             </div>
             <div className="speed-right">
               <div className="speed-pills">
@@ -214,7 +252,10 @@ export default function ControlDeck({
       {/* Transition Mode */}
       <div className="panel-card">
         <div className="panel-head stack-sm">
-          <h2>Transition Mode</h2>
+          <div>
+            <h2>Transitions &amp; Effects</h2>
+            <p className="panel-hint">Tap any style below or create your own</p>
+          </div>
           <div className="cat-tabs">
             {EFFECT_CATEGORIES.map((c) => (
               <button
@@ -309,12 +350,15 @@ export default function ControlDeck({
                   onClick={() => onEffectChange(item.payload)}
                 >
                   <div
-                    className="effect-preview-bar"
+                    className="effect-preview-bar animated-wave"
                     style={{
-                      background: `linear-gradient(90deg, #${item.colors[0]}, #${item.colors[1]}, #${item.colors[2]})`,
+                      background: `linear-gradient(90deg, #${item.colors[0]}, #${item.colors[1]}, #${item.colors[2]}, #${item.colors[0]})`,
                     }}
                   />
-                  <span className="effect-name">{item.label}</span>
+                  <div className="effect-title-row">
+                    <Sparkles size={13} className="tile-icon" />
+                    <span className="effect-name">{item.label}</span>
+                  </div>
                 </button>
                 <button
                   type="button"
@@ -330,6 +374,7 @@ export default function ControlDeck({
 
           {visibleBuiltIn.map((item) => {
             const active = effect === item.id;
+            const Icon = getEffectIcon(item.id);
             return (
               <button
                 key={item.id}
@@ -337,8 +382,11 @@ export default function ControlDeck({
                 className={`effect-tile ${active ? 'active' : ''}`}
                 onClick={() => onEffectChange(item.id)}
               >
-                <div className={`effect-preview-bar effect-${item.id}`} />
-                <span className="effect-name">{item.label}</span>
+                <div className={`effect-preview-bar animated-wave effect-${item.id}`} />
+                <div className="effect-title-row">
+                  <Icon size={13} className="tile-icon" />
+                  <span className="effect-name">{item.label}</span>
+                </div>
               </button>
             );
           })}
@@ -346,7 +394,7 @@ export default function ControlDeck({
 
         {category === 'custom' && visibleCustom.length === 0 && (
           <p className="custom-empty-hint">
-            Build your own transition above and hit <strong>Save &amp; Run</strong> — it will appear here and run on your ESP8266 strip without re-flashing.
+            Build your own transition above and tap <strong>Save &amp; Run</strong> — it will appear here and play live on your strip.
           </p>
         )}
       </div>

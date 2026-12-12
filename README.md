@@ -25,5 +25,7 @@ npm run dev      # Terminal 2: opens http://localhost:5173/
    - **Start Command:** `npm start`
 3. Ensure port `1883` on `35.154.62.193` is reachable from the internet.
 
-## Firmware
-Flash `firmware/esp8266_led_controller.ino` to your ESP8266 (pin `D2`, 300 WS2812B LEDs).
+## Firmware & Wireless OTA Updates
+Flash `firmware/esp8266_led_controller.ino` via USB **once** (pin `D2`, configurable `1–600` WS2812B LEDs). After that, update wirelessly using either:
+- **Arduino IDE Network Port:** Select `esp8266-led-strip` under **Tools → Port** (`ArduinoOTA`).
+- **Browser Web OTA:** Open `http://<ESP8266_IP>/update` and upload the exported `.bin` file.

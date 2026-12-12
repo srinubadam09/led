@@ -1,5 +1,7 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
+#include <ESP8266HTTPUpdateServer.h>
+#include <ArduinoOTA.h>
 #include <Adafruit_NeoPixel.h>
 #include <PubSubClient.h>
 #include <math.h>
@@ -52,7 +54,12 @@ Adafruit_NeoPixel strip(
   NEO_GRB + NEO_KHZ800
 );
 
+// Leave empty if OTA password is not needed
+const char* otaHostname = "esp8266-led-strip";
+const char* otaPassword = "";
+
 ESP8266WebServer server(80);
+ESP8266HTTPUpdateServer httpUpdater;
 
 // =================================================
 // 4. LED VARIABLES & FRAME BUFFER
@@ -743,7 +750,7 @@ void updateEffect() {
 void publishStatus() {
   if (!mqttClient.connected()) return;
 
-  char status[280];
+  char status[320];
   snprintf(
     status,
     sizeof(status),
@@ -751,7 +758,8 @@ void publishStatus() {
     "\"blue\":%u,\"color\":\"%02X%02X%02X\","
     "\"brightness\":%u,\"effect\":\"%s\","
     "\"speed\":%u,\"ledCount\":%u,"
-    "\"startLed\":%u,\"endLed\":%u}",
+    "\"startLed\":%u,\"endLed\":%u,"
+    "\"ip\":\"%s\"}",
     powerState ? "true" : "false",
     red, green, blue,
     red, green, blue,
@@ -760,7 +768,8 @@ void publishStatus() {
     speedDelay,
     ledCount,
     startLed,
-    endLed
+    endLed,
+    WiFi.localIP().toString().c_str()
   );
 
   mqttClient.publish(topicStatus, status, true);
@@ -926,6 +935,16 @@ void sendState() {
 }
 
 void setupRoutes() {
+  server.on("/", []() {
+    String html = "<html><body style='font-family:sans-serif;background:#101521;color:#eef2f8;padding:24px;'>";
+    html += "<h2>ESP8266 LED Controller</h2>";
+    html += "<p>IP: <b>" + WiFi.localIP().toString() + "</b></p>";
+    html += "<p>Hostname: <b>" + String(otaHostname) + ".local</b></p>";
+    html += "<p><a href='/update' style='color:#00d9ff;font-size:18px;'>Open Web OTA Firmware Update (/update)</a></p>";
+    html += "</body></html>";
+    server.send(200, "text/html", html);
+  });
+
   server.on("/state", []() { sendState(); });
 
   server.on("/color", []() {
@@ -1010,12 +1029,54 @@ void setupRoutes() {
     server.send(200, "text/plain", "All LEDs Cleared");
   });
 
+  // Web OTA uploader at http://<ESP8266_IP>/update
+  if (strlen(otaPassword) > 0) {
+    httpUpdater.setup(&server, "/update", "admin", otaPassword);
+  } else {
+    httpUpdater.setup(&server, "/update");
+  }
+
   server.begin();
-  Serial.println("HTTP Server Started");
+  Serial.println("HTTP Server + Web OTA (/update) Started");
 }
 
 // =================================================
-// 11. SETUP & MAIN LOOP
+// 11. ARDUINO OTA SETUP
+// =================================================
+
+void setupOTA() {
+  ArduinoOTA.setHostname(otaHostname);
+  if (strlen(otaPassword) > 0) {
+    ArduinoOTA.setPassword(otaPassword);
+  }
+
+  ArduinoOTA.onStart([]() {
+    // Turn LEDs off before flash write to avoid power/interrupt glitches
+    clearStrip();
+    String type = (ArduinoOTA.getCommand() == U_FLASH) ? "sketch" : "filesystem";
+    Serial.println("OTA Start updating " + type);
+  });
+
+  ArduinoOTA.onEnd([]() {
+    Serial.println("\nOTA Complete! Rebooting...");
+  });
+
+  ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
+    unsigned int pct = (total > 0) ? ((progress * 100U) / total) : 0;
+    Serial.printf("OTA Progress: %u%%\r", pct);
+  });
+
+  ArduinoOTA.onError([](ota_error_t error) {
+    Serial.printf("OTA Error[%u]\n", error);
+  });
+
+  ArduinoOTA.begin();
+  Serial.print("ArduinoOTA Ready! Port: ");
+  Serial.println(otaHostname);
+}
+
+// =================================================
+// 12. SETUP & MAIN LOOP
 // =================================================
 
 void setup() {
@@ -1045,11 +1106,13 @@ void setup() {
   mqttClient.setBufferSize(384);
 
   setupRoutes();
+  setupOTA();
   reconnectMQTT();
   showSolid();
 }
 
 void loop() {
+  ArduinoOTA.handle();
   server.handleClient();
   if (!mqttClient.connected()) {
     reconnectMQTT();

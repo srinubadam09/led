@@ -48,7 +48,7 @@ export default function App() {
     if (recentlySentEffect && typeof data.effect === 'string') {
       if (data.effect !== pending.id) {
         setFirmwareNotice(
-          `Hardware kept "${data.effect}" instead of "${pending.id}". Flash the updated firmware/esp8266_led_controller.ino to enable all 17 transitions.`
+          `Hardware kept "${data.effect}" instead of "${pending.id}". Flash the updated firmware/esp8266_led_controller.ino to enable all 25 transitions.`
         );
         pendingEffectRef.current = { id: null, at: 0 };
         setEffect(data.effect);

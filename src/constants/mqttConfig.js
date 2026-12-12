@@ -23,10 +23,10 @@ export const DEFAULT_CONNECTION = {
 };
 
 export const EFFECT_CATEGORIES = [
-  { id: 'all', label: 'All (17)' },
+  { id: 'all', label: 'All (25)' },
   { id: 'basic', label: 'Basic' },
   { id: 'chase', label: 'Chase' },
-  { id: 'rainbow', label: 'Gradient' },
+  { id: 'rainbow', label: 'Waves & Glow' },
   { id: 'ambient', label: 'Ambient' },
 ];
 
@@ -42,10 +42,18 @@ export const EFFECT_OPTIONS = [
   { id: 'comet', label: 'Comet', category: 'chase' },
   { id: 'meteor', label: 'Meteor', category: 'chase' },
 
+  { id: 'ocean', label: 'Ocean Waves', category: 'rainbow' },
+  { id: 'sunset', label: 'Sunset Glow', category: 'rainbow' },
+  { id: 'cyberpunk', label: 'Cyberpunk', category: 'rainbow' },
+  { id: 'emerald', label: 'Forest Emerald', category: 'rainbow' },
+  { id: 'lava', label: 'Molten Lava', category: 'rainbow' },
+  { id: 'candy', label: 'Cotton Candy', category: 'rainbow' },
+  { id: 'royal_gold', label: 'Royal Gold', category: 'rainbow' },
+  { id: 'cherry', label: 'Sakura Rose', category: 'rainbow' },
+  { id: 'arctic', label: 'Arctic Ice', category: 'rainbow' },
+  { id: 'aurora', label: 'Aurora', category: 'rainbow' },
   { id: 'rainbow', label: 'Rainbow', category: 'rainbow' },
   { id: 'rainbow_chase', label: 'Rainbow Chase', category: 'rainbow' },
-  { id: 'aurora', label: 'Aurora', category: 'rainbow' },
-  { id: 'ocean', label: 'Ocean', category: 'rainbow' },
   { id: 'plasma', label: 'Plasma', category: 'rainbow' },
 
   { id: 'fire', label: 'Fire', category: 'ambient' },

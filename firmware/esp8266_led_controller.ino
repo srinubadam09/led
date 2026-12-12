@@ -144,6 +144,14 @@ bool isValidEffect(const String& e) {
     e == "rainbow_chase" ||
     e == "aurora" ||
     e == "ocean" ||
+    e == "sunset" ||
+    e == "cyberpunk" ||
+    e == "emerald" ||
+    e == "lava" ||
+    e == "candy" ||
+    e == "royal_gold" ||
+    e == "cherry" ||
+    e == "arctic" ||
     e == "plasma" ||
     e == "fire" ||
     e == "twinkle" ||
@@ -157,8 +165,37 @@ void unpackColor32(uint32_t c, uint8_t& r, uint8_t& g, uint8_t& b) {
   b = c & 0xFF;
 }
 
+void renderWavePalette(
+  uint8_t rBase, uint8_t gBase, uint8_t bBase,
+  uint8_t rW1, uint8_t gW1, uint8_t bW1,
+  uint8_t rW2, uint8_t gW2, uint8_t bW2,
+  uint8_t rCrest, uint8_t gCrest, uint8_t bCrest
+) {
+  float t = effectStep * 0.09f;
+  for (uint16_t i = 0; i < LED_COUNT; i++) {
+    float w1 = (sinf(i * 0.055f + t) + 1.0f) * 0.5f;
+    float w2 = (sinf(i * 0.030f - t * 0.8f) + 1.0f) * 0.5f;
+    float crest = w1 * w2;
+    crest = crest * crest;
+
+    int r = (int)(rBase + w1 * rW1 + w2 * rW2 + crest * rCrest);
+    int g = (int)(gBase + w1 * gW1 + w2 * gW2 + crest * gCrest);
+    int b = (int)(bBase + w1 * bW1 + w2 * bW2 + crest * bCrest);
+
+    strip.setPixelColor(
+      i,
+      strip.Color(
+        (uint8_t)constrain(r, 0, 255),
+        (uint8_t)constrain(g, 0, 255),
+        (uint8_t)constrain(b, 0, 255)
+      )
+    );
+  }
+  strip.show();
+}
+
 // =================================================
-// 6. LED EFFECT ENGINE (17 TRANSITIONS)
+// 6. LED EFFECT ENGINE (25 TRANSITIONS)
 // =================================================
 
 void updateEffect() {
@@ -316,20 +353,33 @@ void updateEffect() {
     }
     strip.show();
   }
-  // 12. Ocean
+  // 12. Ocean & Trending Wave Palettes
   else if (currentEffect == "ocean") {
-    float t = effectStep * 0.09f;
-    for (uint16_t i = 0; i < LED_COUNT; i++) {
-      float w1 = (sinf(i * 0.055f + t) + 1.0f) * 0.5f;
-      float w2 = (sinf(i * 0.030f - t * 0.8f) + 1.0f) * 0.5f;
-      float crest = w1 * w2;
-      crest = crest * crest;
-      uint8_t r = (uint8_t)constrain((int)(crest * 90.0f), 0, 255);
-      uint8_t g = (uint8_t)constrain((int)(35.0f + w1 * 145.0f + crest * 70.0f), 0, 255);
-      uint8_t b = (uint8_t)constrain((int)(95.0f + w2 * 160.0f), 0, 255);
-      strip.setPixelColor(i, strip.Color(r, g, b));
-    }
-    strip.show();
+    renderWavePalette(0, 35, 95, 0, 145, 0, 0, 0, 160, 90, 70, 0);
+  }
+  else if (currentEffect == "sunset") {
+    renderWavePalette(70, 10, 25, 185, 65, 10, 110, 15, 115, 80, 125, 25);
+  }
+  else if (currentEffect == "cyberpunk") {
+    renderWavePalette(30, 0, 55, 215, 0, 130, 0, 165, 200, 40, 85, 90);
+  }
+  else if (currentEffect == "emerald") {
+    renderWavePalette(0, 35, 15, 10, 175, 65, 25, 70, 110, 95, 70, 60);
+  }
+  else if (currentEffect == "lava") {
+    renderWavePalette(45, 2, 0, 195, 30, 0, 110, 55, 0, 90, 135, 25);
+  }
+  else if (currentEffect == "candy") {
+    renderWavePalette(40, 25, 65, 35, 145, 190, 185, 55, 130, 45, 65, 65);
+  }
+  else if (currentEffect == "royal_gold") {
+    renderWavePalette(50, 22, 0, 185, 105, 0, 130, 75, 12, 90, 80, 95);
+  }
+  else if (currentEffect == "cherry") {
+    renderWavePalette(55, 5, 25, 195, 35, 90, 140, 60, 115, 85, 115, 95);
+  }
+  else if (currentEffect == "arctic") {
+    renderWavePalette(5, 25, 85, 25, 120, 170, 55, 155, 145, 135, 90, 65);
   }
   // 13. Plasma
   else if (currentEffect == "plasma") {

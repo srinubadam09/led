@@ -10,6 +10,72 @@ function heatColor(t) {
   return { r: heatramp, g: 0, b: 0 };
 }
 
+const WAVE_PALETTES = {
+  ocean: {
+    base: [0, 35, 95],
+    w1: [0, 145, 0],
+    w2: [0, 0, 160],
+    crest: [90, 70, 0],
+    glow: ['rgba(0,190,255,', 'rgba(0,55,160,'],
+  },
+  sunset: {
+    base: [70, 10, 25],
+    w1: [185, 65, 10],
+    w2: [110, 15, 115],
+    crest: [80, 125, 25],
+    glow: ['rgba(255,95,40,', 'rgba(216,36,120,'],
+  },
+  cyberpunk: {
+    base: [30, 0, 55],
+    w1: [215, 0, 130],
+    w2: [0, 165, 200],
+    crest: [40, 85, 90],
+    glow: ['rgba(255,0,170,', 'rgba(0,240,255,'],
+  },
+  emerald: {
+    base: [0, 35, 15],
+    w1: [10, 175, 65],
+    w2: [25, 70, 110],
+    crest: [95, 70, 60],
+    glow: ['rgba(20,220,115,', 'rgba(10,120,90,'],
+  },
+  lava: {
+    base: [45, 2, 0],
+    w1: [195, 30, 0],
+    w2: [110, 55, 0],
+    crest: [90, 135, 25],
+    glow: ['rgba(255,75,0,', 'rgba(255,180,30,'],
+  },
+  candy: {
+    base: [40, 25, 65],
+    w1: [35, 145, 190],
+    w2: [185, 55, 130],
+    crest: [45, 65, 65],
+    glow: ['rgba(70,190,255,', 'rgba(255,100,180,'],
+  },
+  royal_gold: {
+    base: [50, 22, 0],
+    w1: [185, 105, 0],
+    w2: [130, 75, 12],
+    crest: [90, 80, 95],
+    glow: ['rgba(255,195,20,', 'rgba(180,105,10,'],
+  },
+  cherry: {
+    base: [55, 5, 25],
+    w1: [195, 35, 90],
+    w2: [140, 60, 115],
+    crest: [85, 115, 95],
+    glow: ['rgba(250,60,120,', 'rgba(160,30,110,'],
+  },
+  arctic: {
+    base: [5, 25, 85],
+    w1: [25, 120, 170],
+    w2: [55, 155, 145],
+    crest: [135, 90, 65],
+    glow: ['rgba(90,195,255,', 'rgba(30,90,210,'],
+  },
+};
+
 export default function RealisticLedStrip({
   power,
   red,
@@ -186,15 +252,16 @@ export default function RealisticLedStrip({
           s.bufG[i] = Math.min(255, w1 * 235 + w2 * 40);
           s.bufB[i] = Math.min(255, w2 * 220 + w3 * 90);
         }
-      } else if (fx === 'ocean') {
+      } else if (WAVE_PALETTES[fx]) {
+        const pal = WAVE_PALETTES[fx];
         const t = s.step * 0.09;
         for (let i = 0; i < LED_COUNT; i++) {
           const w1 = (Math.sin(i * 0.055 + t) + 1) * 0.5;
           const w2 = (Math.sin(i * 0.03 - t * 0.8) + 1) * 0.5;
-          const crest = Math.pow(w1 * w2, 1.4);
-          s.bufR[i] = crest * 90;
-          s.bufG[i] = 35 + w1 * 145 + crest * 70;
-          s.bufB[i] = 95 + w2 * 160;
+          const crest = Math.pow(w1 * w2, 2);
+          s.bufR[i] = Math.min(255, pal.base[0] + w1 * pal.w1[0] + w2 * pal.w2[0] + crest * pal.crest[0]);
+          s.bufG[i] = Math.min(255, pal.base[1] + w1 * pal.w1[1] + w2 * pal.w2[1] + crest * pal.crest[1]);
+          s.bufB[i] = Math.min(255, pal.base[2] + w1 * pal.w1[2] + w2 * pal.w2[2] + crest * pal.crest[2]);
         }
       } else if (fx === 'plasma') {
         const t = s.step * 0.07;
@@ -313,14 +380,15 @@ export default function RealisticLedStrip({
   }, []);
 
   const brFactor = power ? Math.max(0.14, Math.pow(brightness / 100, 0.55)) : 0;
+  const waveGlow = WAVE_PALETTES[effect]?.glow;
   const ambientGlow = !power
     ? 'none'
+    : waveGlow
+    ? `radial-gradient(ellipse 80% 90% at 50% 50%, ${waveGlow[0]}${(0.3 * brFactor).toFixed(3)}), ${waveGlow[1]}${(0.2 * brFactor).toFixed(3)}) 50%, transparent 82%)`
     : ['rainbow', 'rainbow_chase', 'plasma', 'fireworks'].includes(effect)
     ? `radial-gradient(ellipse 80% 90% at 50% 50%, rgba(0,220,255,${0.26 * brFactor}), rgba(185,70,255,${0.2 * brFactor}) 48%, transparent 82%)`
     : effect === 'aurora'
     ? `radial-gradient(ellipse 80% 90% at 50% 50%, rgba(0,255,155,${0.28 * brFactor}), rgba(110,60,255,${0.18 * brFactor}) 50%, transparent 82%)`
-    : effect === 'ocean'
-    ? `radial-gradient(ellipse 80% 90% at 50% 50%, rgba(0,190,255,${0.3 * brFactor}), rgba(0,55,160,${0.2 * brFactor}) 50%, transparent 82%)`
     : effect === 'fire'
     ? `radial-gradient(ellipse 80% 90% at 50% 50%, rgba(255,105,15,${0.34 * brFactor}), rgba(200,25,0,${0.2 * brFactor}) 50%, transparent 82%)`
     : `radial-gradient(ellipse 76% 90% at 50% 50%, rgba(${red}, ${green}, ${blue}, ${(0.5 * brFactor).toFixed(3)}), transparent 80%)`;

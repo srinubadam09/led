@@ -607,6 +607,14 @@ button {
 .effect-preview-bar.effect-rainbow_chase { background: repeating-linear-gradient(90deg, #ff334b 0 6px, #1a2130 6px 14px, #00d9ff 14px 20px, #1a2130 20px 28px); }
 .effect-preview-bar.effect-aurora { background: linear-gradient(90deg, #00ff99, #00d9ff, #8a4dff); }
 .effect-preview-bar.effect-ocean { background: linear-gradient(90deg, #003594, #00b4d8, #90e0ef); }
+.effect-preview-bar.effect-sunset { background: linear-gradient(90deg, #ff3c28, #ff9914, #d82478); }
+.effect-preview-bar.effect-cyberpunk { background: linear-gradient(90deg, #ff00aa, #5a14dc, #00f0ff); }
+.effect-preview-bar.effect-emerald { background: linear-gradient(90deg, #084020, #14c864, #90ffaa); }
+.effect-preview-bar.effect-lava { background: linear-gradient(90deg, #500500, #dc1e00, #ffb41e); }
+.effect-preview-bar.effect-candy { background: linear-gradient(90deg, #46beff, #b464ff, #ff64b4); }
+.effect-preview-bar.effect-royal_gold { background: linear-gradient(90deg, #4b2600, #e69b00, #fff0aa); }
+.effect-preview-bar.effect-cherry { background: linear-gradient(90deg, #5a0a2d, #fa3c78, #ffdce6); }
+.effect-preview-bar.effect-arctic { background: linear-gradient(90deg, #0a288c, #32a0ff, #e6faff); }
 .effect-preview-bar.effect-plasma { background: linear-gradient(90deg, #ff00aa, #6b2cff, #00e5ff); }
 .effect-preview-bar.effect-fire { background: linear-gradient(90deg, #7a0900, #ff4500, #ffb700); }
 .effect-preview-bar.effect-twinkle { background: repeating-linear-gradient(90deg, #fff 0 3px, #1a2130 3px 16px, #8ce8ff 16px 19px, #1a2130 19px 32px); }

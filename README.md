@@ -1,10 +1,10 @@
 # LED Studio — ESP8266 300-LED NeoPixel & MQTT Controller
 
-A responsive React + Vite controller for a 300-LED WS2812B strip driven by an ESP8266 over MQTT (`35.154.62.193:1883`), complete with a Node.js MQTT TCP-to-browser server and updated ESP8266 firmware supporting 17 transitions.
+A responsive React + Vite controller for a 300-LED WS2812B strip driven by an ESP8266 over MQTT (`35.154.62.193:1883`), complete with a Node.js MQTT TCP-to-browser server and updated ESP8266 firmware supporting 25 transitions.
 
 ## Features
 - **Round HSV Color Wheel** + 10 quick presets (including **Gold** and **Warm White**) with smooth throttled MQTT publishing
-- **17 LED Transitions** (`solid`, `wipe`, `reverse_wipe`, `breathing`, `running`, `theater_chase`, `knight_rider`, `comet`, `meteor`, `rainbow`, `rainbow_chase`, `aurora`, `ocean`, `plasma`, `fire`, `twinkle`, `fireworks`)
+- **25 LED Transitions** (`solid`, `wipe`, `reverse_wipe`, `breathing`, `running`, `theater_chase`, `knight_rider`, `comet`, `meteor`, `ocean`, `sunset`, `cyberpunk`, `emerald`, `lava`, `candy`, `royal_gold`, `cherry`, `arctic`, `aurora`, `rainbow`, `rainbow_chase`, `plasma`, `fire`, `twinkle`, `fireworks`)
 - **Master Power (`ON`/`OFF`)**, **Brightness (`0–100%`)**, and **Transition Speed (`5–200 ms`)**
 - **Realistic 300-LED Strip Visualizer** & mobile-responsive layout
 - **Production Node Server & MQTT Bridge** (`server/mqttBridge.js`) serving `dist/` and bridging browser requests to `mqtt://35.154.62.193:1883`

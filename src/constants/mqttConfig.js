@@ -70,6 +70,6 @@ export const COLOR_PRESETS = [
   { name: 'Cyan', hex: '00FFFF' },
   { name: 'Blue', hex: '0044FF' },
   { name: 'Magenta', hex: 'FF00FF' },
-  { name: 'Warm White', hex: 'FFB86C' },
+  { name: 'Warm White', hex: 'FF5909' },
   { name: 'Cool White', hex: 'FFFFFF' },
 ];

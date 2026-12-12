@@ -54,8 +54,8 @@ ESP8266WebServer server(80);
 // =================================================
 
 uint8_t red = 255;
-uint8_t green = 184;
-uint8_t blue = 108;
+uint8_t green = 89;
+uint8_t blue = 9;
 
 uint8_t brightnessPercent = 50;
 uint16_t speedDelay = 30;
